@@ -1,4 +1,4 @@
-from .timesfm_runner import TimesFMRunner
+from .chronos_runner import ChronosRunner
 from .gemma_client import GemmaClient
 
-__all__ = ["TimesFMRunner", "GemmaClient"]
+__all__ = ["ChronosRunner", "GemmaClient"]

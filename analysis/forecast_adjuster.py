@@ -1,13 +1,9 @@
 """
 analysis/forecast_adjuster.py
-Pure-math bounded adjustment of TimesFM forecasts.  No LLM calls here.
+Pure-math bounded adjustment of Chronos forecasts.  No LLM calls here.
 
-Changes vs. previous version:
-  1. Per-horizon caps: micro ±5%, mid ±10%, macro ±15%
-     (tighter on short horizons where LLM noise is most dangerous)
-  2. Disagreement dampening: when Stage 1/2/3 signals conflict,
-     the total adjustment shrinks proportionally to consensus.
-  3. meta dict now includes consensus_ratio per horizon.
+Per-horizon caps: micro ±5%, mid ±10%
+  (tighter on short horizons where LLM noise is most dangerous)
 
 Adjustment formula per horizon:
   raw_adj          = Σ weight_i × stage_signal_i
@@ -28,9 +24,8 @@ from typing import Any, Dict
 
 # ── Per-horizon hard caps ─────────────────────────────────────────────
 MAX_ADJ: Dict[str, float] = {
-    "micro": 0.05,   # ±5%  — short horizon: LLM noise most dangerous
-    "mid":   0.10,   # ±10%
-    "macro": 0.15,   # ±15% — quarterly: structural signals worth more weight
+    "micro": 0.05,   # ±5%  — weekly: LLM noise most dangerous
+    "mid":   0.10,   # ±10% — monthly
 }
 
 TAIL_DOWNSIDE_EXTRA = 0.10  # extra Q10 widening per unit of tail_risk_score
@@ -48,7 +43,6 @@ WEIGHTS = {
 HORIZON_EVENT_SCALE = {
     "micro": 1.20,
     "mid":   1.00,
-    "macro": 0.60,
 }
 # ──────────────────────────────────────────────────────────────────────
 
@@ -62,7 +56,7 @@ def _sign(x: float) -> int:
 class ForecastAdjuster:
     """
     Applies bounded, confidence-weighted, consensus-dampened LLM adjustments
-    to TimesFM forecasts.
+    to Chronos forecasts.
     """
 
     def adjust(
@@ -76,7 +70,7 @@ class ForecastAdjuster:
         """
         Parameters
         ----------
-        forecasts : TimesFM output dict keyed by horizon name
+        forecasts : Chronos output dict keyed by horizon name (mid, micro)
         *_result  : outputs from the four analysis stages
 
         Returns

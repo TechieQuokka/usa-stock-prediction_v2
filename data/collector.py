@@ -1,9 +1,8 @@
 """
 data/collector.py
-Fetches OHLCV data from yfinance for three time horizons:
-  - macro  : ~10 years of daily bars
-  - mid    : 120 trading days
-  - micro  : 60 trading days  (used to derive the latest signals)
+Fetches OHLCV data from yfinance for two time horizons:
+  - mid    : 120 trading days  (monthly forecast context)
+  - micro  : 60 trading days   (weekly forecast context + latest signals)
 """
 
 from __future__ import annotations
@@ -27,14 +26,12 @@ def _trading_days_start(n_days: int, reference: datetime | None = None) -> datet
 
 class OHLCVCollector:
     """
-    Collects OHLCV data for a single US stock ticker across three horizons.
+    Collects OHLCV data for a single US stock ticker across two horizons.
 
     Parameters
     ----------
     ticker : str
         US stock ticker symbol, e.g. "AAPL"
-    macro_context_days : int
-        Number of trading days for the macro horizon (~10 yr = 2520)
     mid_context_days : int
         Number of trading days for the mid horizon (120)
     micro_context_days : int
@@ -46,13 +43,11 @@ class OHLCVCollector:
     def __init__(
         self,
         ticker: str,
-        macro_context_days: int = 2520,
         mid_context_days: int = 120,
         micro_context_days: int = 60,
         cache_dir: str | Path = ".cache/data",
     ) -> None:
         self.ticker = ticker
-        self.macro_context_days = macro_context_days
         self.mid_context_days = mid_context_days
         self.micro_context_days = micro_context_days
         self.cache_dir = Path(cache_dir)
@@ -68,12 +63,11 @@ class OHLCVCollector:
 
     def fetch_all(self) -> dict[str, pd.DataFrame]:
         """
-        Returns a dict with keys 'macro', 'mid', 'micro', each a DataFrame
+        Returns a dict with keys 'mid' and 'micro', each a DataFrame
         with columns: Open, High, Low, Close, Volume, Change
         sorted ascending by date index.
         """
         return {
-            "macro": self._fetch("macro", self.macro_context_days),
             "mid":   self._fetch("mid",   self.mid_context_days),
             "micro": self._fetch("micro", self.micro_context_days),
         }
@@ -186,7 +180,6 @@ class OHLCVCollector:
             "name":   self.get_stock_name(),
             "today":  self._today_str,
             "horizons": {
-                "macro": self.macro_context_days,
                 "mid":   self.mid_context_days,
                 "micro": self.micro_context_days,
             },

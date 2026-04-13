@@ -1,18 +1,19 @@
 [model]
-timesfm_repo    = "google/timesfm-2.5-200m-pytorch"
+chronos_repo    = "amazon/chronos-t5-large"
 ollama_base_url = "http://localhost:11434"
 # ollama model is fixed to gemma4:e4b in code — do not add it here
 
-[timesfm]
-# context lengths in trading days
-macro_context_days  = 2520   # ~10 years
+[chronos]
+# context lengths in trading days (Chronos hard limit: 512)
 mid_context_days    = 120
 micro_context_days  = 60
 
 # forecast horizons in trading days
-macro_horizon_days  = 60     # quarterly
 mid_horizon_days    = 20     # monthly
 micro_horizon_days  = 5      # weekly
+
+# posterior samples — more = stabler quantiles, slower inference
+num_samples = 200
 
 # quantile levels for uncertainty bands
 quantile_levels = [0.1, 0.5, 0.9]

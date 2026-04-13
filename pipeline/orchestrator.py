@@ -2,22 +2,21 @@
 pipeline/orchestrator.py
 Coordinates the full deep-research prediction pipeline.
 
-Step 1   Collect OHLCV + Fundamentals + VIX  (yfinance)
+Step 1   Collect OHLCV (mid + micro) + Fundamentals + VIX  (yfinance)
 Step 2   Generate ticker-specific macro topics (Gemma4)
          → Fetch news (Google News RSS)
 Step 3   Compute technical indicators
-Step 4   TimesFM baseline prediction  (GPU)
-Step 5   Release TimesFM from GPU
-Step 6   Build TimesFM context blocks (text for LLM)
-Step 7   [Stage 1] Fundamental analysis        — deep LLM
-Step 8   [Stage 2] Macro regime analysis       — deep LLM
-Step 9   [Stage 3] Event causal chain analysis — deep LLM (multiple calls)
-Step 10  [Stage 4] Tail risk assessment        — deep LLM
-Step 11  Apply bounded forecast adjustment     (pure math, ±15% cap)
-Step 12  Gemma4 final investment judgment
-Step 13  Generate Plotly charts
-Step 14  Write .txt summary report             — Gemma4 narrative
-Step 15  Save JSON report
+Step 4   Chronos baseline prediction (mid + micro only)
+Step 5   Build Chronos context blocks (text for LLM)
+Step 6   [Stage 1] Fundamental analysis        — deep LLM
+Step 7   [Stage 2] Macro regime analysis       — deep LLM
+Step 8   [Stage 3] Event causal chain analysis — deep LLM (multiple calls)
+Step 9   [Stage 4] Tail risk assessment        — deep LLM
+Step 10  Apply bounded forecast adjustment     (pure math, ±10% cap max)
+Step 11  Gemma4 final investment judgment
+Step 12  Generate Plotly charts
+Step 13  Write .txt summary report             — Gemma4 narrative
+Step 14  Save JSON report
 """
 
 from __future__ import annotations
@@ -31,9 +30,8 @@ from config.settings import Settings
 from data.collector import OHLCVCollector
 from data.news_fetcher import NewsFetcher
 from data.preprocessor import Preprocessor
-from models.timesfm_runner import TimesFMRunner
+from models.chronos_runner import ChronosRunner
 from models.gemma_client import GemmaClient
-from analysis.macro_analyzer import MacroAnalyzer
 from analysis.mid_analyzer import MidAnalyzer
 from analysis.micro_analyzer import MicroAnalyzer
 from analysis.news_analyzer import NewsAnalyzer
@@ -86,14 +84,13 @@ class Orchestrator:
         print(f"{'='*60}\n")
 
         # ----------------------------------------------------------
-        # Step 1: OHLCV + Fundamentals + VIX
+        # Step 1: OHLCV (mid + micro) + Fundamentals + VIX
         # ----------------------------------------------------------
-        print("[Step 1/15] Collecting OHLCV, Fundamentals & VIX...")
+        print("[Step 1/14] Collecting OHLCV (mid + micro), Fundamentals & VIX...")
         collector = OHLCVCollector(
             ticker=self.ticker,
-            macro_context_days=self.cfg.timesfm.macro_context_days,
-            mid_context_days=self.cfg.timesfm.mid_context_days,
-            micro_context_days=self.cfg.timesfm.micro_context_days,
+            mid_context_days=self.cfg.chronos.mid_context_days,
+            micro_context_days=self.cfg.chronos.micro_context_days,
             cache_dir=self.cfg.data.cache_dir,
         )
         ohlcv_raw    = collector.fetch_all()
@@ -112,7 +109,7 @@ class Orchestrator:
         # ----------------------------------------------------------
         # Step 2: Macro topics (Gemma4) → News (Google RSS)
         # ----------------------------------------------------------
-        print("\n[Step 2/15] Generating macro topics + Fetching news...")
+        print("\n[Step 2/14] Generating macro topics + Fetching news...")
         gemma_client = GemmaClient(base_url=self.cfg.model.ollama_base_url)
         if not gemma_client.health_check():
             raise RuntimeError(
@@ -147,7 +144,7 @@ class Orchestrator:
         # ----------------------------------------------------------
         # Step 3: Technical indicators
         # ----------------------------------------------------------
-        print("\n[Step 3/15] Computing technical indicators...")
+        print("\n[Step 3/14] Computing technical indicators...")
         pp     = Preprocessor()
         ohlcv  = pp.process_all(ohlcv_raw)
         latest = Preprocessor.latest_signals(ohlcv["micro"])
@@ -155,31 +152,27 @@ class Orchestrator:
               f"MACD_hist={latest['MACD_hist']}")
 
         # ----------------------------------------------------------
-        # Step 4 & 5: TimesFM baseline + GPU release
+        # Step 4: Chronos baseline (mid + micro)
         # ----------------------------------------------------------
-        print("\n[Step 4/15] Running TimesFM baseline (macro / mid / micro)...")
-        runner = TimesFMRunner(
-            repo=self.cfg.model.timesfm_repo,
-            macro_context=self.cfg.timesfm.macro_context_days,
-            mid_context=self.cfg.timesfm.mid_context_days,
-            micro_context=self.cfg.timesfm.micro_context_days,
-            macro_horizon=self.cfg.timesfm.macro_horizon_days,
-            mid_horizon=self.cfg.timesfm.mid_horizon_days,
-            micro_horizon=self.cfg.timesfm.micro_horizon_days,
+        print("\n[Step 4/14] Running Chronos baseline (mid / micro)...")
+        runner = ChronosRunner(
+            repo=self.cfg.model.chronos_repo,
+            mid_context=self.cfg.chronos.mid_context_days,
+            micro_context=self.cfg.chronos.micro_context_days,
+            mid_horizon=self.cfg.chronos.mid_horizon_days,
+            micro_horizon=self.cfg.chronos.micro_horizon_days,
+            num_samples=self.cfg.chronos.num_samples,
         )
         forecasts_baseline = runner.run_all(ohlcv)
-        print("[Step 5/15] TimesFM released from GPU.")
+        print("[Chronos] Released from memory.")
 
         # ----------------------------------------------------------
-        # Step 6: Build context blocks for final LLM prompt
+        # Step 5: Build context blocks for final LLM prompt
         # ----------------------------------------------------------
-        print("\n[Step 6/15] Building analysis context blocks...")
+        print("\n[Step 5/14] Building analysis context blocks...")
         date_header = (
             f"[DATE ANCHOR] All data and news fetched on {today}. "
             f"Reason about the stock as of {today}.\n"
-        )
-        macro_ctx = MacroAnalyzer(self.ticker, stock_name).build_context(
-            ohlcv["macro"], forecasts_baseline["macro"]
         )
         mid_ctx = MidAnalyzer(self.ticker, stock_name).build_context(
             ohlcv["mid"], forecasts_baseline["mid"]
@@ -189,9 +182,9 @@ class Orchestrator:
         )
 
         # ----------------------------------------------------------
-        # Step 7: Stage 1 — Fundamental analysis
+        # Step 6: Stage 1 — Fundamental analysis
         # ----------------------------------------------------------
-        print("\n[Step 7/15] Stage 1: Fundamental analysis (deep LLM)...")
+        print("\n[Step 6/14] Stage 1: Fundamental analysis (deep LLM)...")
         fundamental_result = FundamentalAnalyzer(
             client=gemma_client,
             ticker=self.ticker,
@@ -206,9 +199,9 @@ class Orchestrator:
               f"conf={fundamental_result['confidence']:.2f}")
 
         # ----------------------------------------------------------
-        # Step 8: Stage 2 — Macro regime analysis
+        # Step 7: Stage 2 — Macro regime analysis
         # ----------------------------------------------------------
-        print("\n[Step 8/15] Stage 2: Macro regime analysis (deep LLM)...")
+        print("\n[Step 7/14] Stage 2: Macro regime analysis (deep LLM)...")
         macro_result = MacroRegimeAnalyzer(
             client=gemma_client,
             ticker=self.ticker,
@@ -224,9 +217,9 @@ class Orchestrator:
               f"conf={macro_result['confidence']:.2f}")
 
         # ----------------------------------------------------------
-        # Step 9: Stage 3 — Event causal chain analysis
+        # Step 8: Stage 3 — Event causal chain analysis
         # ----------------------------------------------------------
-        print("\n[Step 9/15] Stage 3: Event causal chain analysis (deep LLM)...")
+        print("\n[Step 8/14] Stage 3: Event causal chain analysis (deep LLM)...")
         event_chain_result = EventChainAnalyzer(
             client=gemma_client,
             ticker=self.ticker,
@@ -240,9 +233,9 @@ class Orchestrator:
               f"conf={event_chain_result['confidence']:.2f}")
 
         # ----------------------------------------------------------
-        # Step 10: Stage 4 — Tail risk assessment
+        # Step 9: Stage 4 — Tail risk assessment
         # ----------------------------------------------------------
-        print("\n[Step 10/15] Stage 4: Tail risk assessment (deep LLM)...")
+        print("\n[Step 9/14] Stage 4: Tail risk assessment (deep LLM)...")
         tail_risk_result = TailRiskAnalyzer(
             client=gemma_client,
             ticker=self.ticker,
@@ -256,10 +249,10 @@ class Orchestrator:
               f"conf={tail_risk_result['confidence']:.2f}")
 
         # ----------------------------------------------------------
-        # Step 11: Bounded forecast adjustment (pure math)
+        # Step 10: Bounded forecast adjustment (pure math)
         # ----------------------------------------------------------
-        print("\n[Step 11/15] Applying bounded forecast adjustment "
-              "(per-horizon caps: micro ±5%, mid ±10%, macro ±15%)...")
+        print("\n[Step 10/14] Applying bounded forecast adjustment "
+              "(per-horizon caps: micro ±5%, mid ±10%)...")
         adjustment_result = ForecastAdjuster().adjust(
             forecasts=forecasts_baseline,
             fundamental_result=fundamental_result,
@@ -273,9 +266,9 @@ class Orchestrator:
         forecasts = adjustment_result["adjusted"]
 
         # ----------------------------------------------------------
-        # Step 12: Gemma4 — final investment judgment
+        # Step 11: Gemma4 — final investment judgment
         # ----------------------------------------------------------
-        print("\n[Step 12/15] Gemma4 final investment judgment...")
+        print("\n[Step 11/14] Gemma4 final investment judgment...")
 
         # News sentiment analysis (Stage 1/2 from original news_analyzer)
         news_analyzer = NewsAnalyzer(gemma_client, self.ticker, stock_name)
@@ -283,7 +276,7 @@ class Orchestrator:
         print(news_result["console_summary"])
 
         prompt = self._build_prompt(
-            date_header, macro_ctx, mid_ctx, micro_ctx,
+            date_header, mid_ctx, micro_ctx,
             latest, news_result, adjustment_result,
             fundamental_result, macro_result, tail_risk_result,
         )
@@ -292,9 +285,9 @@ class Orchestrator:
         print(f"  Confidence     : {gemma_result['confidence']}%")
 
         # ----------------------------------------------------------
-        # Step 13: Charts (use adjusted forecasts)
+        # Step 12: Charts (use adjusted forecasts)
         # ----------------------------------------------------------
-        print("\n[Step 13/15] Generating charts...")
+        print("\n[Step 12/14] Generating charts...")
         chart_builder = ChartBuilder(
             ticker=self.ticker,
             stock_name=stock_name,
@@ -303,9 +296,9 @@ class Orchestrator:
         chart_paths = chart_builder.build_all(ohlcv, forecasts, gemma_result)
 
         # ----------------------------------------------------------
-        # Step 14: TXT summary report
+        # Step 13: TXT summary report
         # ----------------------------------------------------------
-        print("\n[Step 14/15] Writing TXT summary report (Gemma4 narrative)...")
+        print("\n[Step 13/14] Writing TXT summary report (Gemma4 narrative)...")
         txt_path = self.txt_dir / f"{self.ticker}_{today}.txt"
         ReportWriter(gemma_client, self.ticker, stock_name).write(
             output_path=txt_path,
@@ -324,9 +317,9 @@ class Orchestrator:
         print(f"  Report saved : {txt_path}")
 
         # ----------------------------------------------------------
-        # Step 15: JSON report
+        # Step 14: JSON report
         # ----------------------------------------------------------
-        print("\n[Step 15/15] Saving JSON report...")
+        print("\n[Step 14/14] Saving JSON report...")
         json_path = self.json_dir / f"{self.ticker}_{today}.json"
         report = {
             "ticker":       self.ticker,
@@ -405,7 +398,6 @@ class Orchestrator:
     @staticmethod
     def _build_prompt(
         date_header: str,
-        macro_ctx: str,
         mid_ctx: str,
         micro_ctx: str,
         latest_signals: dict,
@@ -457,10 +449,8 @@ class Orchestrator:
 
         return f"""{date_header}
 
-You are analyzing a US stock from three time perspectives simultaneously,
+You are analyzing a US stock from two time perspectives simultaneously,
 incorporating deep multi-stage research and adjusted quantitative forecasts.
-
-{macro_ctx}
 
 {mid_ctx}
 
@@ -475,8 +465,8 @@ incorporating deep multi-stage research and adjusted quantitative forecasts.
 {news_block}
 
 === INSTRUCTIONS ===
-The TimesFM forecasts above already incorporate LLM-based adjustments (bounded ±15%).
-Synthesize all signals: 10-year trend, 120-day momentum, 1-week signals,
+The Chronos forecasts above already incorporate LLM-based adjustments (bounded ±10% max).
+Synthesize all signals: 120-day momentum, 1-week signals,
 fundamentals, macro regime, event chains, tail risk, and news sentiment.
 
 1. Identify agreements and conflicts across all horizons and research stages.

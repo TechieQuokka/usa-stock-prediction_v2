@@ -1,13 +1,12 @@
 """
 visualization/charts.py
-Builds interactive Plotly HTML charts for all three time horizons
+Builds interactive Plotly HTML charts for mid and micro horizons
 plus a summary dashboard.
 
 Charts produced:
-  1. macro_chart.html   - 10yr candlestick + SMA200 + quarterly forecast band
-  2. mid_chart.html     - 120d candlestick + MACD + RSI + monthly forecast band
-  3. micro_chart.html   - 60d candlestick + Bollinger Bands + weekly forecast
-  4. dashboard.html     - single-page summary with all three forecast overlays
+  1. mid_chart.html     - 120d candlestick + MACD + RSI + monthly forecast band
+  2. micro_chart.html   - 60d candlestick + Bollinger Bands + weekly forecast
+  3. dashboard.html     - side-by-side mid + micro forecast overlays
 """
 
 from __future__ import annotations
@@ -54,12 +53,11 @@ class ChartBuilder:
         gemma_result: Dict[str, Any] | None = None,
     ) -> Dict[str, Path]:
         """
-        Builds all charts and returns a dict of {chart_name: Path}.
+        Builds mid, micro, and dashboard charts. Returns dict of {chart_name: Path}.
         """
         paths = {}
-        paths["macro"]     = self._macro_chart(ohlcv["macro"],  forecasts["macro"])
-        paths["mid"]       = self._mid_chart(ohlcv["mid"],      forecasts["mid"])
-        paths["micro"]     = self._micro_chart(ohlcv["micro"],  forecasts["micro"])
+        paths["mid"]       = self._mid_chart(ohlcv["mid"],     forecasts["mid"])
+        paths["micro"]     = self._micro_chart(ohlcv["micro"], forecasts["micro"])
         paths["dashboard"] = self._dashboard(ohlcv, forecasts, gemma_result)
         return paths
 
@@ -248,16 +246,15 @@ class ChartBuilder:
         gemma_result: Dict | None,
     ) -> Path:
         fig = make_subplots(
-            rows=1, cols=3,
+            rows=1, cols=2,
             subplot_titles=[
-                "Macro — Quarterly Forecast",
                 "Mid — Monthly Forecast",
                 "Micro — Weekly Forecast",
             ],
-            horizontal_spacing=0.06,
+            horizontal_spacing=0.08,
         )
 
-        horizon_col_map = {"macro": 1, "mid": 2, "micro": 3}
+        horizon_col_map = {"mid": 1, "micro": 2}
 
         for horizon, col in horizon_col_map.items():
             df  = ohlcv[horizon]

@@ -5,7 +5,7 @@ Focuses on:
   - Bollinger Band position
   - ATR-based volatility
   - Recent 5-day price action
-  - TimesFM weekly forecast
+  - Chronos weekly forecast
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import pandas as pd
 
 class MicroAnalyzer:
     """
-    Converts 60-day OHLCV + TimesFM micro forecast into a short-term prompt fragment.
+    Converts 60-day OHLCV + Chronos micro forecast into a short-term prompt fragment.
     """
 
     def __init__(self, ticker: str, stock_name: str) -> None:
@@ -90,13 +90,13 @@ class MicroAnalyzer:
                 "",
             ]
 
-        # --- TimesFM weekly forecast ---
+        # --- Chronos weekly forecast ---
         q50   = forecast["q50"]
         q10   = forecast["q10"]
         q90   = forecast["q90"]
         dates = forecast["dates"]
         lines += [
-            f"[ TimesFM Weekly Forecast (next {forecast['forecast_len']} trading days) ]",
+            f"[ Chronos Weekly Forecast (next {forecast['forecast_len']} trading days) ]",
             f"  Last Close     : ${forecast['last_close']:,.2f}",
         ]
         for i, (d, p50, p10, p90) in enumerate(zip(dates, q50, q10, q90)):

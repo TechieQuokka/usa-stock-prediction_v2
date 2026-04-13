@@ -17,7 +17,7 @@ from pathlib import Path
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="US Stock Prediction: TimesFM + Gemma4 multi-horizon analysis",
+        description="US Stock Prediction: Chronos + Gemma4 multi-horizon analysis",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:

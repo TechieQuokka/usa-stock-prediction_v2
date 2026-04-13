@@ -18,18 +18,17 @@ else:
 
 @dataclass
 class ModelConfig:
-    timesfm_repo: str
+    chronos_repo: str
     ollama_base_url: str
 
 
 @dataclass
-class TimesFMConfig:
-    macro_context_days: int
+class ChronosConfig:
     mid_context_days: int
     micro_context_days: int
-    macro_horizon_days: int
     mid_horizon_days: int
     micro_horizon_days: int
+    num_samples: int
     quantile_levels: List[float]
 
 
@@ -56,7 +55,7 @@ class OutputConfig:
 @dataclass
 class Settings:
     model: ModelConfig
-    timesfm: TimesFMConfig
+    chronos: ChronosConfig
     data: DataConfig
     scraping: ScrapingConfig
     output: OutputConfig
@@ -72,7 +71,7 @@ class Settings:
 
         return cls(
             model=ModelConfig(**raw["model"]),
-            timesfm=TimesFMConfig(**raw["timesfm"]),
+            chronos=ChronosConfig(**raw["chronos"]),
             data=DataConfig(**raw["data"]),
             scraping=ScrapingConfig(**raw["scraping"]),
             output=OutputConfig(**raw["output"]),

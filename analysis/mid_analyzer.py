@@ -5,7 +5,7 @@ Focuses on:
   - Medium-term momentum (MACD, RSI)
   - 60-day SMA trend
   - Volume trend
-  - TimesFM monthly forecast interpretation
+  - Chronos monthly forecast interpretation
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import pandas as pd
 
 class MidAnalyzer:
     """
-    Converts 120-day OHLCV + TimesFM mid forecast into a prompt fragment.
+    Converts 120-day OHLCV + Chronos mid forecast into a prompt fragment.
     """
 
     def __init__(self, ticker: str, stock_name: str) -> None:
@@ -116,7 +116,7 @@ class MidAnalyzer:
         q90   = forecast["q90"]
         dates = forecast["dates"]
         lines += [
-            f"[ TimesFM Monthly Forecast (next {forecast['forecast_len']} trading days) ]",
+            f"[ Chronos Monthly Forecast (next {forecast['forecast_len']} trading days) ]",
             f"  Last Close     : ${forecast['last_close']:,.2f}",
             f"  Forecast End   : {dates[-1]}",
             f"  Median  (Q50)  : ${q50[-1]:,.2f}",
