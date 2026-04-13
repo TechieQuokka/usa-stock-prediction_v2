@@ -12,9 +12,19 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Any, Dict
+from typing import Any, Dict, List, Tuple
 
 import requests
+
+# Fallback topics used when Gemma4 topic generation fails
+_DEFAULT_MACRO_TOPICS: List[Tuple[str, str]] = [
+    ("oil_price",     "oil price crude WTI Brent"),
+    ("interest_rate", "Federal Reserve interest rate FOMC inflation"),
+    ("geopolitics",   "war geopolitical conflict trade tariff"),
+    ("us_economy",    "US economy GDP inflation CPI recession"),
+    ("semiconductor", "semiconductor chip AI NVIDIA"),
+    ("fx_usd",        "US dollar DXY dollar index forex"),
+]
 
 # Fixed — do not parameterise.
 OLLAMA_MODEL = "gemma4:e4b"
@@ -67,6 +77,71 @@ class GemmaClient:
         raw = self._call_ollama(full_prompt)
         return self._parse_response(raw)
 
+    def generate_macro_topics(
+        self,
+        stock_name: str,
+        ticker: str,
+        sector: str,
+        industry: str,
+    ) -> List[Tuple[str, str]]:
+        """
+        Asks Gemma4 to generate 6 macro news topics most relevant to this stock.
+
+        Returns a list of (label, query) tuples, e.g.:
+          [("ev_policy", "electric vehicle policy regulation subsidy"), ...]
+
+        Falls back to _DEFAULT_MACRO_TOPICS on parse failure.
+        """
+        prompt = f"""Today is {self._today}.
+
+You are a financial analyst specializing in US equity markets.
+
+Generate exactly 6 macroeconomic news topics that are MOST relevant to the following company:
+  Company  : {stock_name} ({ticker})
+  Sector   : {sector}
+  Industry : {industry}
+
+Rules:
+- Each topic must be a real macro driver that could move this stock's price.
+- Avoid generic topics that apply to every stock equally.
+- Prefer topics specific to this company's sector and business model.
+
+Respond in this EXACT format — one topic per line, nothing else before or after:
+TOPIC: <snake_case_label> | QUERY: <3 to 5 Google News search keywords>
+TOPIC: <snake_case_label> | QUERY: <3 to 5 Google News search keywords>
+TOPIC: <snake_case_label> | QUERY: <3 to 5 Google News search keywords>
+TOPIC: <snake_case_label> | QUERY: <3 to 5 Google News search keywords>
+TOPIC: <snake_case_label> | QUERY: <3 to 5 Google News search keywords>
+TOPIC: <snake_case_label> | QUERY: <3 to 5 Google News search keywords>
+"""
+        raw = self._call_ollama(prompt)
+
+        topics: List[Tuple[str, str]] = []
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line.startswith("TOPIC:") or "| QUERY:" not in line:
+                continue
+            try:
+                label_part, query_part = line.split("| QUERY:", 1)
+                label = (
+                    label_part.replace("TOPIC:", "")
+                    .strip()
+                    .lower()
+                    .replace(" ", "_")
+                    .replace("-", "_")
+                )
+                query = query_part.strip()
+                if label and query:
+                    topics.append((label, query))
+            except ValueError:
+                continue
+
+        if not topics:
+            print("[GemmaClient] Topic generation parse failed — using default topics.")
+            return _DEFAULT_MACRO_TOPICS
+
+        return topics[:6]
+
     def health_check(self) -> bool:
         """Returns True if the Ollama server is reachable."""
         try:
@@ -78,6 +153,39 @@ class GemmaClient:
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
+
+    def _call_ollama_deep(self, prompt: str) -> str:
+        """
+        Extended reasoning call — higher token budget, lower temperature.
+        Used for the 4-stage deep research pipeline where thorough
+        step-by-step reasoning matters more than speed.
+        """
+        thinking_prefix = (
+            "Think step by step before answering. "
+            "For each major claim: state what you observe, explain the mechanism, "
+            "quantify the impact where possible, consider counterarguments, "
+            "then reach a calibrated conclusion. Be specific, not generic.\n\n"
+        )
+        full_prompt = thinking_prefix + prompt
+        payload = {
+            "model":  OLLAMA_MODEL,
+            "prompt": full_prompt,
+            "stream": False,
+            "options": {
+                "temperature": 0.15,
+                "num_predict": 4096,
+            },
+        }
+        try:
+            resp = requests.post(
+                f"{self.base_url}/api/generate",
+                json=payload,
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            return resp.json().get("response", "")
+        except requests.RequestException as exc:
+            raise RuntimeError(f"[GemmaClient] Deep call failed: {exc}") from exc
 
     def _call_ollama(self, prompt: str) -> str:
         payload = {

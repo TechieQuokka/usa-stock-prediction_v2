@@ -27,5 +27,6 @@ max_news_items    = 20
 request_timeout   = 10
 
 [output]
-reports_dir = "reports"
-charts_dir  = "reports/charts"
+json_dir   = "reports/json"
+txt_dir    = "reports/txt"
+charts_dir = "reports/charts"

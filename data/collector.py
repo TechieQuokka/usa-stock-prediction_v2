@@ -85,6 +85,58 @@ class OHLCVCollector:
         except Exception:
             return self.ticker
 
+    def get_stock_info(self) -> dict:
+        """Returns sector, industry, and business summary for macro topic generation."""
+        try:
+            info = self._yf_ticker.info
+            return {
+                "sector":      info.get("sector", "Unknown"),
+                "industry":    info.get("industry", "Unknown"),
+                "description": info.get("longBusinessSummary", ""),
+            }
+        except Exception:
+            return {"sector": "Unknown", "industry": "Unknown", "description": ""}
+
+    def get_fundamentals(self) -> dict:
+        """Returns key fundamental metrics for Stage 1 analysis."""
+        try:
+            info = self._yf_ticker.info
+            return {
+                "market_cap":      info.get("marketCap"),
+                "pe_ratio":        info.get("trailingPE"),
+                "forward_pe":      info.get("forwardPE"),
+                "eps":             info.get("trailingEps"),
+                "revenue_growth":  info.get("revenueGrowth"),
+                "earnings_growth": info.get("earningsGrowth"),
+                "debt_to_equity":  info.get("debtToEquity"),
+                "profit_margin":   info.get("profitMargins"),
+                "beta":            info.get("beta"),
+                "week52_high":     info.get("fiftyTwoWeekHigh"),
+                "week52_low":      info.get("fiftyTwoWeekLow"),
+                "analyst_target":  info.get("targetMeanPrice"),
+                "analyst_mean":    info.get("recommendationMean"),  # 1=Strong Buy ~ 5=Strong Sell
+                "analyst_count":   info.get("numberOfAnalystOpinions"),
+            }
+        except Exception:
+            return {}
+
+    def get_vix(self) -> dict:
+        """Returns current VIX level as a market fear proxy."""
+        try:
+            hist = yf.Ticker("^VIX").history(period="5d")
+            if hist.empty:
+                return {"vix": None, "vix_level": "Unknown"}
+            current = round(float(hist["Close"].iloc[-1]), 2)
+            level = (
+                "PANIC"        if current > 40
+                else "EXTREME" if current > 30
+                else "HIGH"    if current > 20
+                else "NORMAL"
+            )
+            return {"vix": current, "vix_level": level}
+        except Exception:
+            return {"vix": None, "vix_level": "Unknown"}
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------

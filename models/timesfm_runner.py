@@ -182,8 +182,19 @@ class TimesFMRunner:
             q10 = q50
             q90 = q50
 
-        last_date   = df.index[-1]
-        last_close  = float(df["Close"].iloc[-1])
+        # Fix quantile crossing: TimesFM predicts each quantile independently,
+        # which can cause q10 > q50 or q50 > q90 at individual time steps.
+        # Enforce q10 ≤ q50 ≤ q90 at every step by sorting the three values.
+        q10, q50, q90 = zip(*[
+            sorted([a, b, c])
+            for a, b, c in zip(q10, q50, q90)
+        ])
+        q10 = list(q10)
+        q50 = list(q50)
+        q90 = list(q90)
+
+        last_date    = df.index[-1]
+        last_close   = float(df["Close"].iloc[-1])
         future_dates = _future_dates(last_date, forecast_len)
 
         return {

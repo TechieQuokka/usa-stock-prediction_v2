@@ -48,7 +48,8 @@ class ScrapingConfig:
 
 @dataclass
 class OutputConfig:
-    reports_dir: str
+    json_dir: str
+    txt_dir: str
     charts_dir: str
 
 

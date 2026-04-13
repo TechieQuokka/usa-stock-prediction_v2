@@ -274,20 +274,29 @@ class ChartBuilder:
 
             # Add forecast median line
             future_x = pd.to_datetime(fc["dates"])
+            _hover_db = (
+                "<b>%{fullData.name}</b><br>"
+                "Date : %{x|%Y-%m-%d}<br>"
+                "Price: $%{y:,.2f}<extra></extra>"
+            )
             fig.add_trace(go.Scatter(
                 x=future_x, y=fc["q50"],
                 name=f"{horizon.capitalize()} Q50",
+                mode="lines",
                 line=dict(dash="dash", width=1.5),
+                hovertemplate=_hover_db,
             ), row=1, col=col)
 
-            # Add uncertainty band
+            # Uncertainty band fill (hover disabled)
             fig.add_trace(go.Scatter(
                 x=list(future_x) + list(future_x[::-1]),
-                y=fc["q90"] + fc["q10"][::-1],
+                y=list(fc["q90"]) + list(fc["q10"][::-1]),
                 fill="toself",
                 fillcolor="rgba(255,165,0,0.15)",
-                line=dict(color="rgba(255,255,255,0)"),
+                line=dict(color="rgba(255,255,255,0)", width=0),
                 name=f"{horizon.capitalize()} Q10-Q90",
+                hoverinfo="skip",
+                showlegend=False,
             ), row=1, col=col)
 
         # Gemma recommendation annotation
@@ -339,19 +348,48 @@ class ChartBuilder:
         q50 = forecast["q50"]
         q90 = forecast["q90"]
 
-        # Median line
+        _hover = (
+            "<b>%{fullData.name}</b><br>"
+            "Date : %{x|%Y-%m-%d}<br>"
+            "Price: $%{y:,.2f}<extra></extra>"
+        )
+
+        # Q90 upper boundary line (hoverable)
+        fig.add_trace(go.Scatter(
+            x=future_x, y=q90,
+            name="Forecast Q90",
+            mode="lines",
+            line=dict(color="rgba(255,165,0,0.0)", width=0),
+            hovertemplate=_hover,
+            showlegend=False,
+        ), row=row, col=col)
+
+        # Fill band Q10→Q90  (hover disabled — fill polygon coords are meaningless)
+        fig.add_trace(go.Scatter(
+            x=list(future_x) + list(future_x[::-1]),
+            y=list(q90) + list(q10[::-1]),
+            fill="toself",
+            fillcolor="rgba(255,165,0,0.12)",
+            line=dict(color="rgba(255,255,255,0)", width=0),
+            name="Q10-Q90 Band",
+            hoverinfo="skip",   # ← Bug 1 fix: don't capture hover on fill polygon
+            showlegend=False,
+        ), row=row, col=col)
+
+        # Q10 lower boundary line (hoverable)
+        fig.add_trace(go.Scatter(
+            x=future_x, y=q10,
+            name="Forecast Q10",
+            mode="lines",
+            line=dict(color="rgba(255,165,0,0.4)", width=1, dash="dot"),
+            hovertemplate=_hover,
+        ), row=row, col=col)
+
+        # Q50 median line (hoverable) — drawn last so it's on top
         fig.add_trace(go.Scatter(
             x=future_x, y=q50,
             name="Forecast Q50",
+            mode="lines",
             line=dict(color="gold", width=2, dash="dash"),
-        ), row=row, col=col)
-
-        # Uncertainty band
-        fig.add_trace(go.Scatter(
-            x=list(future_x) + list(future_x[::-1]),
-            y=q90 + q10[::-1],
-            fill="toself",
-            fillcolor="rgba(255,165,0,0.12)",
-            line=dict(color="rgba(255,255,255,0)"),
-            name="Forecast Q10-Q90",
+            hovertemplate=_hover,   # ← Bug 2 fix: proper hover format
         ), row=row, col=col)
