@@ -4,12 +4,11 @@ Fetches news via Google News RSS — no API key required, no bot blocking.
 
 Two categories:
   1. Stock-specific news  : searches by company name + ticker
-  2. Macro news           : searches predefined macro topics
-                            (oil, rates, war/geopolitics, Korea economy,
-                             semiconductors, USD/KRW)
+  2. Macro news           : searches predefined US macro topics
+                            (oil, rates, geopolitics, US economy,
+                             semiconductors/AI, USD index)
 
 Google News RSS endpoint:
-  https://news.google.com/rss/search?q={query}&hl=ko&gl=KR&ceid=KR:ko
   https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en
 """
 
@@ -32,30 +31,29 @@ _HEADERS = {
     ),
 }
 
-_GOOGLE_NEWS_RSS_KO = "https://news.google.com/rss/search?q={query}&hl=ko&gl=KR&ceid=KR:ko"
 _GOOGLE_NEWS_RSS_EN = "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en"
 
-# Macro topics to monitor — each tuple is (label, korean_query, english_query)
+# US market macro topics to monitor — each tuple is (label, english_query)
 _MACRO_TOPICS = [
-    ("oil_price",      "유가 원유",                    "oil price crude"),
-    ("interest_rate",  "금리 한국은행 연준",             "interest rate Fed Korea BOK"),
-    ("geopolitics",    "전쟁 지정학 분쟁",              "war geopolitical conflict"),
-    ("korea_economy",  "한국 경제 성장률",              "Korea economy GDP growth"),
-    ("semiconductor",  "반도체 메모리 파운드리",         "semiconductor memory chip foundry"),
-    ("fx_krw",         "원달러 환율 달러",              "KRW USD exchange rate"),
+    ("oil_price",     "oil price crude WTI Brent"),
+    ("interest_rate", "Federal Reserve interest rate FOMC inflation"),
+    ("geopolitics",   "war geopolitical conflict trade tariff"),
+    ("us_economy",    "US economy GDP inflation CPI recession"),
+    ("semiconductor", "semiconductor chip AI NVIDIA technology"),
+    ("fx_usd",        "US dollar DXY dollar index forex"),
 ]
 
 
 class NewsFetcher:
     """
-    Fetches Google News RSS for stock-specific and macro topics.
+    Fetches Google News RSS for stock-specific and US macro topics.
 
     Parameters
     ----------
     stock_name : str
-        Korean stock name (e.g. "삼성전자")
+        Company name (e.g. "Apple Inc.")
     ticker : str
-        KRX ticker code (e.g. "005930")
+        US stock ticker (e.g. "AAPL")
     max_stock_news : int
         Max number of stock-specific news items
     max_macro_per_topic : int
@@ -75,13 +73,13 @@ class NewsFetcher:
         delay_sec: float = 0.5,
         timeout: int = 10,
     ) -> None:
-        self.stock_name         = stock_name
-        self.ticker             = ticker
-        self.max_stock_news     = max_stock_news
+        self.stock_name          = stock_name
+        self.ticker              = ticker
+        self.max_stock_news      = max_stock_news
         self.max_macro_per_topic = max_macro_per_topic
-        self.delay_sec          = delay_sec
-        self.timeout            = timeout
-        self._today             = datetime.today().strftime("%Y-%m-%d")
+        self.delay_sec           = delay_sec
+        self.timeout             = timeout
+        self._today              = datetime.today().strftime("%Y-%m-%d")
 
     # ------------------------------------------------------------------
     # Public
@@ -111,16 +109,8 @@ class NewsFetcher:
     # ------------------------------------------------------------------
 
     def _fetch_stock_news(self) -> List[Dict]:
-        # Search in both Korean and English to maximise coverage
-        query_ko = f"{self.stock_name} 주식"
-        query_en = f"{self.stock_name} stock"
-
-        items: List[Dict] = []
-        for query, lang in [(query_ko, "ko"), (query_en, "en")]:
-            items += self._rss_fetch(query, lang, self.max_stock_news)
-            time.sleep(self.delay_sec)
-            if len(items) >= self.max_stock_news:
-                break
+        query = f"{self.stock_name} {self.ticker} stock earnings"
+        items = self._rss_fetch(query, self.max_stock_news)
 
         # Deduplicate by title
         seen: set = set()
@@ -138,11 +128,8 @@ class NewsFetcher:
 
     def _fetch_macro_news(self) -> Dict[str, List[Dict]]:
         result: Dict[str, List[Dict]] = {}
-        for label, query_ko, query_en in _MACRO_TOPICS:
-            items = self._rss_fetch(query_ko, "ko", self.max_macro_per_topic)
-            if len(items) < self.max_macro_per_topic:
-                time.sleep(self.delay_sec)
-                items += self._rss_fetch(query_en, "en", self.max_macro_per_topic - len(items))
+        for label, query_en in _MACRO_TOPICS:
+            items = self._rss_fetch(query_en, self.max_macro_per_topic)
             result[label] = items[: self.max_macro_per_topic]
             time.sleep(self.delay_sec)
         return result
@@ -151,9 +138,8 @@ class NewsFetcher:
     # RSS fetch helper
     # ------------------------------------------------------------------
 
-    def _rss_fetch(self, query: str, lang: str, max_items: int) -> List[Dict]:
-        template = _GOOGLE_NEWS_RSS_KO if lang == "ko" else _GOOGLE_NEWS_RSS_EN
-        url = template.format(query=quote_plus(query))
+    def _rss_fetch(self, query: str, max_items: int) -> List[Dict]:
+        url = _GOOGLE_NEWS_RSS_EN.format(query=quote_plus(query))
 
         try:
             resp = requests.get(url, headers=_HEADERS, timeout=self.timeout)

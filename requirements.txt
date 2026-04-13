@@ -1,4 +1,4 @@
-pykrx
+yfinance
 timesfm
 torch
 transformers

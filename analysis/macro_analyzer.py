@@ -49,10 +49,10 @@ class MacroAnalyzer:
         close = df["Close"]
         lines += [
             "[ Price Summary - 10 Year ]",
-            f"  Start Price : {int(close.iloc[0]):,}",
-            f"  End Price   : {int(close.iloc[-1]):,}",
-            f"  All-Time High (in period): {int(close.max()):,}",
-            f"  All-Time Low  (in period): {int(close.min()):,}",
+            f"  Start Price : ${close.iloc[0]:,.2f}",
+            f"  End Price   : ${close.iloc[-1]:,.2f}",
+            f"  All-Time High (in period): ${close.max():,.2f}",
+            f"  All-Time Low  (in period): ${close.min():,.2f}",
             f"  10-Year Return: {((close.iloc[-1] / close.iloc[0]) - 1) * 100:.1f}%",
             "",
         ]
@@ -77,8 +77,8 @@ class MacroAnalyzer:
             trend    = "above" if diff_pct >= 0 else "below"
             lines += [
                 "[ Long-Term Trend (200-day SMA) ]",
-                f"  Current Price : {int(current_price):,}",
-                f"  SMA-200       : {int(sma200):,}",
+                f"  Current Price : ${current_price:,.2f}",
+                f"  SMA-200       : ${float(sma200):,.2f}",
                 f"  Price is {abs(diff_pct):.1f}% {trend} SMA-200",
                 "",
             ]
@@ -90,11 +90,11 @@ class MacroAnalyzer:
         dates = forecast["dates"]
         lines += [
             f"[ TimesFM Quarterly Forecast (next {forecast['forecast_len']} trading days) ]",
-            f"  Last Close    : {int(forecast['last_close']):,}",
+            f"  Last Close    : ${forecast['last_close']:,.2f}",
             f"  Forecast End Date: {dates[-1]}",
-            f"  Median (Q50)  : {int(q50[-1]):,}",
-            f"  Optimistic (Q90): {int(q90[-1]):,}",
-            f"  Pessimistic (Q10): {int(q10[-1]):,}",
+            f"  Median (Q50)  : ${q50[-1]:,.2f}",
+            f"  Optimistic (Q90): ${q90[-1]:,.2f}",
+            f"  Pessimistic (Q10): ${q10[-1]:,.2f}",
             f"  Expected Change: {((q50[-1] / forecast['last_close']) - 1) * 100:+.1f}%",
             "",
         ]

@@ -48,9 +48,9 @@ class MidAnalyzer:
         current     = float(close.iloc[-1])
         lines += [
             "[ Price Action - 120 Days ]",
-            f"  Current Price: {int(current):,}",
-            f"  120d High    : {int(period_high):,}",
-            f"  120d Low     : {int(period_low):,}",
+            f"  Current Price: ${current:,.2f}",
+            f"  120d High    : ${period_high:,.2f}",
+            f"  120d Low     : ${period_low:,.2f}",
             f"  Position in range: {((current - period_low) / (period_high - period_low)) * 100:.1f}%",
             "",
         ]
@@ -79,9 +79,9 @@ class MidAnalyzer:
             cross = "Bullish" if float(macd) > float(macd_sig) else "Bearish"
             lines += [
                 "[ MACD(12,26,9) ]",
-                f"  MACD Line   : {float(macd):.2f}",
-                f"  Signal Line : {float(macd_sig):.2f}",
-                f"  Histogram   : {float(macd_hist):.2f}",
+                f"  MACD Line   : {float(macd):.4f}",
+                f"  Signal Line : {float(macd_sig):.4f}",
+                f"  Histogram   : {float(macd_hist):.4f}",
                 f"  Cross       : {cross}",
                 "",
             ]
@@ -92,7 +92,7 @@ class MidAnalyzer:
             diff_pct = ((current - float(sma60)) / float(sma60)) * 100
             lines += [
                 "[ SMA-60 ]",
-                f"  Value  : {int(sma60):,}",
+                f"  Value  : ${float(sma60):,.2f}",
                 f"  Offset : {diff_pct:+.1f}%",
                 "",
             ]
@@ -117,11 +117,11 @@ class MidAnalyzer:
         dates = forecast["dates"]
         lines += [
             f"[ TimesFM Monthly Forecast (next {forecast['forecast_len']} trading days) ]",
-            f"  Last Close     : {int(forecast['last_close']):,}",
+            f"  Last Close     : ${forecast['last_close']:,.2f}",
             f"  Forecast End   : {dates[-1]}",
-            f"  Median  (Q50)  : {int(q50[-1]):,}",
-            f"  Optimistic(Q90): {int(q90[-1]):,}",
-            f"  Pessimistic(Q10): {int(q10[-1]):,}",
+            f"  Median  (Q50)  : ${q50[-1]:,.2f}",
+            f"  Optimistic(Q90): ${q90[-1]:,.2f}",
+            f"  Pessimistic(Q10): ${q10[-1]:,.2f}",
             f"  Expected Change: {((q50[-1] / forecast['last_close']) - 1) * 100:+.1f}%",
             "",
         ]

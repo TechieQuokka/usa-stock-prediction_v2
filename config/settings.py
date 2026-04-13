@@ -41,7 +41,7 @@ class DataConfig:
 
 @dataclass
 class ScrapingConfig:
-    naver_delay_sec: float
+    request_delay_sec: float
     max_news_items: int
     request_timeout: int
 

@@ -3,8 +3,8 @@ pipeline/orchestrator.py
 Coordinates the full prediction pipeline in strict sequential order
 to stay within 12 GB VRAM:
 
-  Step 1  Collect OHLCV data (pykrx)
-  Step 2  Fetch news — Google News RSS (stock-specific + macro topics)
+  Step 1  Collect OHLCV data (yfinance)
+  Step 2  Fetch news — Google News RSS (stock-specific + US macro topics)
   Step 3  Compute technical indicators
   Step 4  Run TimesFM (macro + mid + micro) — GPU
   Step 5  Release TimesFM from GPU
@@ -40,7 +40,7 @@ class Orchestrator:
     Parameters
     ----------
     ticker : str
-        KRX stock code (e.g. "005930")
+        US stock ticker symbol (e.g. "AAPL")
     settings : Settings
         Loaded from config.toml
     output_dir : str | Path | None
@@ -65,7 +65,7 @@ class Orchestrator:
     def run(self) -> Dict[str, Any]:
         today = datetime.today().strftime("%Y-%m-%d")
         print(f"\n{'='*60}")
-        print(f"  Korean Stock Prediction Pipeline")
+        print(f"  US Stock Prediction Pipeline")
         print(f"  Ticker : {self.ticker}")
         print(f"  Date   : {today}")
         print(f"{'='*60}\n")
@@ -97,7 +97,7 @@ class Orchestrator:
             ticker=self.ticker,
             max_stock_news=self.cfg.scraping.max_news_items,
             max_macro_per_topic=3,
-            delay_sec=self.cfg.scraping.naver_delay_sec,
+            delay_sec=self.cfg.scraping.request_delay_sec,
             timeout=self.cfg.scraping.request_timeout,
         )
         news_data = news_fetcher.fetch_all()
@@ -114,7 +114,7 @@ class Orchestrator:
         pp     = Preprocessor()
         ohlcv  = pp.process_all(ohlcv_raw)
         latest = Preprocessor.latest_signals(ohlcv["micro"])
-        print(f"  Close={latest['close']:,}  RSI={latest['RSI_14']}  "
+        print(f"  Close=${latest['close']:,.2f}  RSI={latest['RSI_14']}  "
               f"MACD_hist={latest['MACD_hist']}")
 
         # ----------------------------------------------------------
@@ -269,7 +269,7 @@ class Orchestrator:
 
         prompt = f"""{date_header}
 
-You are analyzing a Korean stock from three time perspectives simultaneously,
+You are analyzing a US stock from three time perspectives simultaneously,
 incorporating both quantitative forecasts and qualitative news analysis.
 
 {macro_ctx}

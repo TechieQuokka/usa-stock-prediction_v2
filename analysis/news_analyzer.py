@@ -8,7 +8,7 @@ Two-stage analysis:
       and identifies the event type.
 
   Stage 2 — Macro impact assessment
-      Gemma4 reasons about how macro events (oil, war, rates, etc.)
+      Gemma4 reasons about how macro events (oil, rates, geopolitics, etc.)
       indirectly affect this specific stock/sector.
 
 Output dict:
@@ -109,7 +109,7 @@ class NewsAnalyzer:
 
         prompt = f"""Today is {self._today}.
 
-You are analyzing news headlines for {self.stock_name} (KRX: {self.ticker}).
+You are analyzing news headlines for {self.stock_name} (ticker: {self.ticker}).
 
 NEWS HEADLINES:
 {headlines}
@@ -162,8 +162,7 @@ SUMMARY: <2-3 sentences summarizing the stock news impact>
 
         prompt = f"""Today is {self._today}.
 
-You are assessing how macro news events may indirectly affect {self.stock_name} (KRX: {self.ticker}).
-The company is in the semiconductor / consumer electronics sector.
+You are assessing how macro news events may indirectly affect {self.stock_name} (ticker: {self.ticker}).
 
 MACRO NEWS BY TOPIC:
 {macro_text}
@@ -256,9 +255,14 @@ RECOMMENDATION_ADJUSTMENT: <BOOST_BUY | BOOST_SELL | NEUTRAL>
 
         # Macro news
         lines.append(f"\n  Macro News by Topic:")
-        macro_icon = {"oil_price": "Oil", "interest_rate": "Rates",
-                      "geopolitics": "Geopolitics", "korea_economy": "KR Economy",
-                      "semiconductor": "Semiconductors", "fx_krw": "FX (KRW)"}
+        macro_icon = {
+            "oil_price":     "Oil",
+            "interest_rate": "Rates",
+            "geopolitics":   "Geopolitics",
+            "us_economy":    "US Economy",
+            "semiconductor": "Semiconductors",
+            "fx_usd":        "FX (USD)",
+        }
         for topic, items in macro_news.items():
             label = macro_icon.get(topic, topic)
             if items:

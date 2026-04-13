@@ -20,8 +20,8 @@ import requests
 OLLAMA_MODEL = "gemma4:e4b"
 
 _SYSTEM_TEMPLATE = (
-    "Today is {today} (KST). "
-    "You are a professional Korean stock market analyst. "
+    "Today is {today} (EST). "
+    "You are a professional US stock market analyst. "
     "All your analysis and reasoning must be grounded in information "
     "available as of {today}. "
     "Respond only in English. "

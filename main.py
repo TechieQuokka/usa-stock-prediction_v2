@@ -1,11 +1,11 @@
 """
 main.py
-CLI entry point for the Korean Stock Prediction pipeline.
+CLI entry point for the US Stock Prediction pipeline.
 
 Usage:
-  python main.py --ticker 005930
-  python main.py --ticker 005930 --config config.toml
-  python main.py --ticker 005930 --output-dir ./reports/samsung
+  python main.py --ticker AAPL
+  python main.py --ticker MSFT --config config.toml
+  python main.py --ticker NVDA --output-dir ./reports/nvidia
 """
 
 from __future__ import annotations
@@ -17,13 +17,13 @@ from pathlib import Path
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Korean Stock Prediction: TimesFM + Gemma4 multi-horizon analysis",
+        description="US Stock Prediction: TimesFM + Gemma4 multi-horizon analysis",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python main.py --ticker 005930
-  python main.py --ticker 000660 --config config.toml
-  python main.py --ticker 035420 --output-dir ./reports/naver
+  python main.py --ticker AAPL
+  python main.py --ticker MSFT --config config.toml
+  python main.py --ticker NVDA --output-dir ./reports/nvidia
         """,
     )
 
@@ -31,7 +31,7 @@ Examples:
         "--ticker",
         required=True,
         metavar="TICKER",
-        help="KRX stock code (required). e.g. 005930 for Samsung Electronics",
+        help="US stock ticker symbol (required). e.g. AAPL for Apple Inc.",
     )
     parser.add_argument(
         "--config",

@@ -1,218 +1,180 @@
-# Korean Stock Prediction v1
+# US Stock Prediction Pipeline
 
-Multi-horizon Korean stock prediction pipeline combining **Google TimesFM 2.5** (time series forecasting) and **Gemma4:e4b** (LLM-based judgment) via Ollama.
+TimesFM + Gemma4 기반 미국 주식 멀티 호라이즌 분석 파이프라인.
 
-## Overview
+세 가지 시간 관점(매크로 10년 / 미드 120일 / 마이크로 60일)에서 주가 예측과 뉴스 감성 분석을 결합하여 투자 판단을 제공합니다.
 
-```
-OHLCV Data (pykrx)
-    + Google News RSS (stock + macro)
-            ↓
-    Technical Indicators
-    (RSI, MACD, Bollinger Bands, ATR, OBV)
-            ↓
-    TimesFM 2.5-200M
-    ┌─────────────────────────────────┐
-    │ Macro  : 10yr context → 60d forecast  │
-    │ Mid    : 120d context → 20d forecast  │
-    │ Micro  : 60d  context →  5d forecast  │
-    └─────────────────────────────────┘
-            ↓
-    Gemma4:e4b (Ollama)
-    ┌─────────────────────────────────┐
-    │ Stage 1: News sentiment analysis      │
-    │ Stage 2: Macro event impact           │
-    │ Stage 3: Final investment judgment    │
-    └─────────────────────────────────┘
-            ↓
-    BUY / SELL / HOLD + Confidence %
-    + Plotly Interactive Charts
-    + JSON Report
-```
+---
 
-## Sample Output
+## 아키텍처
 
 ```
-============================================================
-  FINAL RESULT — 삼성전자 | 2026-04-13
-============================================================
-  TimesFM + Gemma4 Recommendation : ■ HOLD
-  Confidence                       : 75%
-  News Sentiment                   : NEGATIVE  [+] BOOST_BUY
-  Dashboard → reports/charts/005930_dashboard.html
-============================================================
+main.py
+└── pipeline/orchestrator.py
+    ├── Step 1  data/collector.py          OHLCV 수집 (yfinance)
+    ├── Step 2  data/news_fetcher.py       뉴스 수집 (Google News RSS)
+    ├── Step 3  data/preprocessor.py       기술 지표 계산
+    ├── Step 4  models/timesfm_runner.py   TimesFM 예측 (GPU)
+    ├── Step 5                             GPU 메모리 해제
+    ├── Step 6  analysis/*_analyzer.py     컨텍스트 블록 생성
+    ├── Step 7  analysis/news_analyzer.py  Gemma4 뉴스 감성 분석
+    ├── Step 8  models/gemma_client.py     Gemma4 최종 투자 판단
+    ├── Step 9  visualization/charts.py   Plotly 차트 생성
+    └── Step 10                            JSON 리포트 저장
 ```
 
-### News Analysis Console Output (excerpt)
+---
 
-```
-============================================================
-  NEWS ANALYSIS — 삼성전자 (005930) | 2026-04-13
-============================================================
-  Stock News (20 items):
-    • 홍라희, 삼성전자 주식 3조원어치 매각…상속세 곧 완납
-      2026-04-09  [한겨레]
-    • 삼성전자, 갤S26 흥행에 1분기 글로벌 스마트폰 1위 탈환
-      2026-04-12  [서울경제]
-  Stock Sentiment  : [-] NEGATIVE  (score: -0.50)
-  Event Tags       : Shareholder Activity, Block Deal, Tax/Regulation, Product
-
-  Macro News by Topic:
-    [Oil]        • 트럼프 "이란 원유도 못 나가"…호르무즈 역봉쇄 예고
-    [Rates]      • 한국은행, 4월 기준금리 연 2.50% 동결
-    [Geopolitics]• 전쟁이 만든 지정학 프리미엄…에너지·방산·반도체 위기 속 강해진다
-    [KR Economy] • 이란 전쟁 여파에 성장률 전망 뚝…나틱시스 1% 제시
-    [Semiconductors] • 아마존의 반도체 독립 선언…삼성 파운드리에 새 기회
-    [FX (KRW)]   • 원/달러 환율 1,495원대 출발
-  News Adjustment  : >> Leans BUY (macro tailwind)
-============================================================
-```
-
-## Requirements
-
-### Hardware
-- GPU: NVIDIA GPU with 12 GB+ VRAM (tested on RTX 3060 12GB)
-- CUDA 12.x+
-
-### Models (local cache required)
-| Model | Size | Role |
-|---|---|---|
-| `google/timesfm-2.5-200m-pytorch` | ~1 GB | Time series forecasting |
-| `gemma4:e4b` (Ollama) | 9.6 GB | News analysis + investment judgment |
-
-> Both models run **sequentially** — TimesFM is released from GPU before Ollama calls Gemma4.
-
-### Software
-- Python 3.11+
-- [Ollama](https://ollama.com) server running locally
+## 설치
 
 ```bash
 pip install -r requirements.txt
 ```
 
-```
-pykrx
-timesfm
-torch
-transformers
-plotly
-pandas
-numpy
-requests
-beautifulsoup4
-tomli
-```
+**requirements.txt 주요 패키지**
+- `yfinance` — 미국 주식 OHLCV 데이터
+- `timesfm` — Google TimesFM 2.5-200M 시계열 예측
+- `torch` — GPU 추론
+- `plotly` — 인터랙티브 차트
+- `requests` / `beautifulsoup4` — Google News RSS
 
-## Usage
+**Ollama 설정** (Gemma4 필요)
 
 ```bash
-# Basic
-python main.py --ticker 005930
-
-# Custom config
-python main.py --ticker 000660 --config config.toml
-
-# Custom output directory
-python main.py --ticker 035420 --output-dir ./reports/naver
+ollama pull gemma4:e4b
 ```
 
-`--ticker` is **required**. Use KRX stock codes:
-- `005930` → 삼성전자
-- `000660` → SK하이닉스
-- `035420` → NAVER
+---
 
-## Project Structure
+## 사용법
 
-```
-korean-stock-prediction_v1/
-│
-├── config.toml                  # All parameters (no hardcoding)
-├── main.py                      # CLI entry point
-├── requirements.txt
-│
-├── config/
-│   └── settings.py              # config.toml loader
-│
-├── data/
-│   ├── collector.py             # pykrx OHLCV (3 horizons + daily cache)
-│   ├── news_fetcher.py          # Google News RSS (stock + 6 macro topics)
-│   └── preprocessor.py         # RSI, MACD, Bollinger Bands, ATR, OBV
-│
-├── models/
-│   ├── timesfm_runner.py        # TimesFM sequential 3-horizon inference
-│   └── gemma_client.py          # Ollama REST API (gemma4:e4b fixed)
-│
-├── analysis/
-│   ├── macro_analyzer.py        # 10-year context → prompt fragment
-│   ├── mid_analyzer.py          # 120-day context → prompt fragment
-│   ├── micro_analyzer.py        # 1-week signals → prompt fragment
-│   └── news_analyzer.py         # Gemma4 news sentiment + macro impact
-│
-├── search/
-│   └── date_aware_search.py     # Today-date forced into every query
-│
-├── visualization/
-│   └── charts.py                # Plotly HTML (macro / mid / micro / dashboard)
-│
-├── pipeline/
-│   └── orchestrator.py          # 10-step sequential pipeline
-│
-└── reports/                     # Generated outputs (gitignored)
-    ├── {ticker}_{date}.json
-    └── charts/
-        ├── {ticker}_macro.html
-        ├── {ticker}_mid.html
-        ├── {ticker}_micro.html
-        └── {ticker}_dashboard.html
+```bash
+python main.py --ticker TSLA
+python main.py --ticker AAPL --config config.toml
+python main.py --ticker NVDA --output-dir ./reports/nvidia
 ```
 
-## Configuration
+| 옵션 | 기본값 | 설명 |
+|------|--------|------|
+| `--ticker` | (필수) | 미국 주식 티커 심볼 (e.g. AAPL, TSLA, NVDA) |
+| `--config` | `config.toml` | 설정 파일 경로 |
+| `--output-dir` | `reports/` | 리포트 저장 경로 |
 
-Edit `config.toml` to adjust parameters without touching code:
+---
+
+## 주요 티커 예시
+
+| 회사 | 티커 |
+|------|------|
+| 테슬라 | `TSLA` |
+| 애플 | `AAPL` |
+| 엔비디아 | `NVDA` |
+| 마이크로소프트 | `MSFT` |
+| 구글 | `GOOGL` |
+| 아마존 | `AMZN` |
+| 메타 | `META` |
+
+---
+
+## 설정 (config.toml)
 
 ```toml
+[model]
+timesfm_repo    = "google/timesfm-2.5-200m-pytorch"
+ollama_base_url = "http://localhost:11434"
+
 [timesfm]
-macro_context_days  = 2520   # ~10 years
+macro_context_days  = 2520   # ~10년 (거래일 기준)
 mid_context_days    = 120
 micro_context_days  = 60
+macro_horizon_days  = 60     # 분기 예측
+mid_horizon_days    = 20     # 월간 예측
+micro_horizon_days  = 5      # 주간 예측
 
-macro_horizon_days  = 60     # quarterly forecast
-mid_horizon_days    = 20     # monthly forecast
-micro_horizon_days  = 5      # weekly forecast
+[data]
+market    = "US"
+cache_dir = ".cache/data"
 
 [scraping]
-max_news_items  = 20
-naver_delay_sec = 1.0
+request_delay_sec = 1.0
+max_news_items    = 20
+request_timeout   = 10
 ```
 
-## Design Decisions
+---
 
-| Decision | Choice | Reason |
-|---|---|---|
-| LLM model | `gemma4:e4b` (hardcoded) | Changing model requires prompt restructuring |
-| News source | Google News RSS | No API key, no bot blocking, Korean + English |
-| VRAM strategy | Sequential (TimesFM → free → Gemma4) | RTX 3060 12GB limit |
-| Visualization | Plotly (interactive HTML) | No server needed, works offline |
-| Scheduler | None | Manual execution on demand |
-| Config | `config.toml` + CLI args | No hardcoding |
+## 스크린샷
 
-## Date-Aware Design
+**TSLA Mid-Term View (120 Days) — 2026-04-13**
 
-LLMs tend to reason from their training cutoff date. This pipeline injects today's date at three layers:
+![TSLA Mid-Term Chart](docs/tsla_mid_chart.png)
 
-1. **Search queries** — `"삼성전자 news 2026-04-13"`
-2. **RSS URL parameters** — date-anchored endpoints
-3. **System prompt** — `"Today is 2026-04-13. All analysis must reflect information as of this date."`
+*캔들차트 + SMA20/60 + MACD + RSI(14) + TimesFM 월간 예측 밴드*
 
-## Output
+---
 
-Each run produces:
-- `reports/{ticker}_{date}.json` — full structured report
-- `reports/charts/{ticker}_macro.html` — 10-year candlestick + SMA200 + forecast band
-- `reports/charts/{ticker}_mid.html` — 120-day candlestick + MACD + RSI + forecast
-- `reports/charts/{ticker}_micro.html` — 60-day candlestick + Bollinger Bands + forecast
-- `reports/charts/{ticker}_dashboard.html` — all three horizons in one view
+## 출력
 
-## License
+### 리포트 파일
+```
+reports/
+├── TSLA_2026-04-13.json          # 전체 분석 결과 (JSON)
+└── charts/
+    ├── TSLA_macro.html           # 10년 캔들 + SMA200 + 분기 예측
+    ├── TSLA_mid.html             # 120일 캔들 + MACD + RSI + 월간 예측
+    ├── TSLA_micro.html           # 60일 캔들 + 볼린저밴드 + 주간 예측
+    └── TSLA_dashboard.html       # 3-호라이즌 통합 대시보드
+```
 
-MIT
+### 콘솔 출력 예시
+```
+  FINAL RESULT — Tesla, Inc. | 2026-04-13
+  TimesFM + Gemma4 Recommendation : ■ HOLD
+  Confidence                       : 70%
+  News Sentiment                   : NEUTRAL  [~] NEUTRAL
+  Dashboard → reports/charts/TSLA_dashboard.html
+```
+
+---
+
+## 분석 파이프라인 상세
+
+### 1. OHLCV 수집 (`data/collector.py`)
+- `yfinance`로 세 가지 호라이즌 데이터 다운로드
+- 일자별 캐시 저장 (`.cache/data/TSLA_macro_20260413.parquet`)
+- 당일 재실행 시 캐시에서 즉시 로드
+
+### 2. 뉴스 수집 (`data/news_fetcher.py`)
+- **종목 뉴스**: Google News RSS로 종목별 최신 헤드라인 수집
+- **매크로 뉴스**: 6개 US 시장 토픽 모니터링
+  - Oil Price / Interest Rate (Fed) / Geopolitics / US Economy / Semiconductors / USD
+
+### 3. 기술 지표 (`data/preprocessor.py`)
+RSI(14), MACD(12,26,9), 볼린저밴드(20,2), ATR(14), SMA(20/60/200), EMA(12/26), OBV
+
+### 4. TimesFM 예측 (`models/timesfm_runner.py`)
+- Google TimesFM 2.5-200M 모델로 세 호라이즌 순차 예측
+- Q10(비관) / Q50(중앙) / Q90(낙관) 분위수 출력
+- 예측 완료 후 즉시 GPU 메모리 해제
+
+### 5. Gemma4 분석 (`models/gemma_client.py`)
+- Ollama로 로컬 실행 (gemma4:e4b 고정)
+- **Stage 1**: 종목 뉴스 감성 분류 (POSITIVE / NEUTRAL / NEGATIVE)
+- **Stage 2**: 매크로 뉴스의 간접 영향 평가
+- **Stage 3**: TimesFM + 기술 지표 + 뉴스 통합 최종 판단 (BUY / SELL / HOLD)
+
+---
+
+## 캐시 초기화
+
+```bash
+rm -rf .cache/data/*
+```
+
+---
+
+## 요구 사항
+
+- Python 3.11+
+- CUDA GPU (TimesFM 추론 필요, ~4GB VRAM)
+- Ollama + gemma4:e4b 모델

@@ -5,7 +5,6 @@ Focuses on:
   - Bollinger Band position
   - ATR-based volatility
   - Recent 5-day price action
-  - Foreign/institution net buying
   - TimesFM weekly forecast
 """
 
@@ -20,8 +19,7 @@ import pandas as pd
 
 class MicroAnalyzer:
     """
-    Converts 60-day OHLCV + TimesFM micro forecast + scrape data
-    into a short-term prompt fragment.
+    Converts 60-day OHLCV + TimesFM micro forecast into a short-term prompt fragment.
     """
 
     def __init__(self, ticker: str, stock_name: str) -> None:
@@ -51,7 +49,7 @@ class MicroAnalyzer:
             chg = row.get("Return_1d", np.nan)
             chg_str = f"{chg * 100:+.2f}%" if not np.isnan(chg) else "N/A"
             lines.append(
-                f"  {str(idx.date())}  Close={int(row['Close']):>9,}  "
+                f"  {str(idx.date())}  Close=${row['Close']:>9,.2f}  "
                 f"Vol={int(row['Volume']):>12,}  Change={chg_str}"
             )
         lines.append("")
@@ -73,9 +71,9 @@ class MicroAnalyzer:
             )
             lines += [
                 "[ Bollinger Bands (20,2) ]",
-                f"  Upper : {int(bb_upper):,}",
-                f"  Mid   : {int(bb_mid):,}",
-                f"  Lower : {int(bb_lower):,}",
+                f"  Upper : ${float(bb_upper):,.2f}",
+                f"  Mid   : ${float(bb_mid):,.2f}",
+                f"  Lower : ${float(bb_lower):,.2f}",
                 f"  Position in band: {position:.1f}%  -> {bb_signal}",
                 f"  Band Width: {bb_width:.4f}",
                 "",
@@ -87,7 +85,7 @@ class MicroAnalyzer:
             atr_pct = float(atr) / current * 100
             lines += [
                 "[ ATR(14) Volatility ]",
-                f"  ATR Value : {int(atr):,}",
+                f"  ATR Value : ${float(atr):,.2f}",
                 f"  ATR as %  : {atr_pct:.2f}% of current price",
                 "",
             ]
@@ -99,13 +97,13 @@ class MicroAnalyzer:
         dates = forecast["dates"]
         lines += [
             f"[ TimesFM Weekly Forecast (next {forecast['forecast_len']} trading days) ]",
-            f"  Last Close     : {int(forecast['last_close']):,}",
+            f"  Last Close     : ${forecast['last_close']:,.2f}",
         ]
         for i, (d, p50, p10, p90) in enumerate(zip(dates, q50, q10, q90)):
             chg = ((p50 / forecast["last_close"]) - 1) * 100
             lines.append(
                 f"  Day {i+1} ({d}): "
-                f"Q50={int(p50):,}  Q10={int(p10):,}  Q90={int(p90):,}  "
+                f"Q50=${p50:,.2f}  Q10=${p10:,.2f}  Q90=${p90:,.2f}  "
                 f"({chg:+.1f}%)"
             )
         lines.append("")

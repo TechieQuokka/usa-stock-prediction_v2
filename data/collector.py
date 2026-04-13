@@ -1,6 +1,6 @@
 """
 data/collector.py
-Fetches OHLCV data from pykrx for three time horizons:
+Fetches OHLCV data from yfinance for three time horizons:
   - macro  : ~10 years of daily bars
   - mid    : 120 trading days
   - micro  : 60 trading days  (used to derive the latest signals)
@@ -8,34 +8,31 @@ Fetches OHLCV data from pykrx for three time horizons:
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
-from pykrx import stock as krx
+import yfinance as yf
 
 
-def _trading_days_start(n_days: int, reference: datetime | None = None) -> str:
+def _trading_days_start(n_days: int, reference: datetime | None = None) -> datetime:
     """
-    Returns a date string (YYYYMMDD) that is approximately n_days trading days
-    before the reference date.  Uses a 1.5x calendar-day multiplier to account
-    for weekends and holidays, then pykrx trims to actual trading days.
+    Returns a datetime approximately n_days trading days before the reference date.
+    Uses a 1.5x calendar-day multiplier to account for weekends and holidays.
     """
     ref = reference or datetime.today()
     calendar_days = int(n_days * 1.5)
-    start = ref - timedelta(days=calendar_days)
-    return start.strftime("%Y%m%d")
+    return ref - timedelta(days=calendar_days)
 
 
 class OHLCVCollector:
     """
-    Collects OHLCV data for a single Korean stock ticker across three horizons.
+    Collects OHLCV data for a single US stock ticker across three horizons.
 
     Parameters
     ----------
     ticker : str
-        KRX stock code, e.g. "005930"
+        US stock ticker symbol, e.g. "AAPL"
     macro_context_days : int
         Number of trading days for the macro horizon (~10 yr = 2520)
     mid_context_days : int
@@ -63,6 +60,7 @@ class OHLCVCollector:
 
         self._today = datetime.today()
         self._today_str = self._today.strftime("%Y%m%d")
+        self._yf_ticker = yf.Ticker(ticker)
 
     # ------------------------------------------------------------------
     # Public API
@@ -82,8 +80,8 @@ class OHLCVCollector:
 
     def get_stock_name(self) -> str:
         try:
-            name = krx.get_market_ticker_name(self.ticker)
-            return name if name else self.ticker
+            info = self._yf_ticker.info
+            return info.get("longName") or info.get("shortName") or self.ticker
         except Exception:
             return self.ticker
 
@@ -101,32 +99,28 @@ class OHLCVCollector:
             return pd.read_parquet(cache_file)
 
         start = _trading_days_start(n_days, self._today)
-        df = krx.get_market_ohlcv_by_date(start, self._today_str, self.ticker)
+        df = self._yf_ticker.history(start=start, end=self._today)
 
         if df is None or df.empty:
             raise ValueError(
                 f"No OHLCV data returned for ticker={self.ticker} "
-                f"horizon={horizon} start={start} end={self._today_str}"
+                f"horizon={horizon} start={start.strftime('%Y-%m-%d')} "
+                f"end={self._today.strftime('%Y-%m-%d')}"
             )
 
         df = df.sort_index()
-        df.index = pd.to_datetime(df.index)
+        # yfinance may return timezone-aware index — normalize to naive
+        if df.index.tz is not None:
+            df.index = df.index.tz_localize(None)
 
-        # pykrx returns Korean column names — rename to English
-        df = df.rename(columns={
-            "시가":   "Open",
-            "고가":   "High",
-            "저가":   "Low",
-            "종가":   "Close",
-            "거래량": "Volume",
-            "등락률": "Change",
-        })
+        # yfinance already uses English column names; keep standard columns
+        keep = [c for c in ["Open", "High", "Low", "Close", "Volume"] if c in df.columns]
+        df = df[keep].copy()
 
-        # Keep only standard OHLCV columns that exist
-        keep = [c for c in ["Open", "High", "Low", "Close", "Volume", "Change"] if c in df.columns]
-        df = df[keep]
+        # Compute percentage change as 'Change' column
+        df["Change"] = df["Close"].pct_change() * 100
 
-        # Trim to exactly n_days (pykrx may return extra rows due to calendar padding)
+        # Trim to exactly n_days (yfinance may return extra rows)
         if len(df) > n_days:
             df = df.iloc[-n_days:]
 
@@ -137,8 +131,8 @@ class OHLCVCollector:
         """Returns a summary dict for logging / debugging."""
         return {
             "ticker": self.ticker,
-            "name": self.get_stock_name(),
-            "today": self._today_str,
+            "name":   self.get_stock_name(),
+            "today":  self._today_str,
             "horizons": {
                 "macro": self.macro_context_days,
                 "mid":   self.mid_context_days,

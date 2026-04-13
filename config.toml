@@ -18,13 +18,13 @@ micro_horizon_days  = 5      # weekly
 quantile_levels = [0.1, 0.5, 0.9]
 
 [data]
-market    = "KOSPI"
+market    = "US"
 cache_dir = ".cache/data"
 
 [scraping]
-naver_delay_sec = 1.0
-max_news_items  = 20
-request_timeout = 10
+request_delay_sec = 1.0
+max_news_items    = 20
+request_timeout   = 10
 
 [output]
 reports_dir = "reports"
