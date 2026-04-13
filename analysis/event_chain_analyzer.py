@@ -1,35 +1,48 @@
 """
 analysis/event_chain_analyzer.py
-Stage 3 of the deep LLM research pipeline — the core of the news adjustment.
+Stage 3 of the deep LLM research pipeline.
 
-Two-pass approach:
-  Pass 1 (quick)  : Gemma4 selects the top 5 most market-moving events
-                    from all collected news.
-  Pass 2 (deep)   : For each selected event, Gemma4 reasons through the
-                    full causal chain and estimates per-horizon price impact.
-
-Outputs per-horizon adjustment signals (micro / mid / macro) that are
-passed to ForecastAdjuster for bounded application.
+Sliding-window approach over all collected news articles:
+  1. Collect up to _MAX_ARTICLES articles (stock-specific first, then macro).
+  2. Slide a window of size _WINDOW_SIZE with stride _WINDOW_STRIDE over them.
+  3. Each window → one LLM call: 5-level categorical signals per horizon.
+     Code maps labels to floats — LLM never outputs raw impact numbers.
+  4. Per-window signals are clipped before aggregation.
+  5. Position-weighted aggregation (earlier = higher relevance).
+  6. Top _TOP_NARRATIVE windows by impact magnitude get causal chains
+     included in the report key_chains list.
 
 Output dict:
   {
-    "adj_micro":   float,       # -1.0 to +1.0
-    "adj_mid":     float,       # -1.0 to +1.0
-    "adj_macro":   float,       # -1.0 to +1.0
-    "confidence":  float,       # 0.0 to 1.0
-    "key_chains":  List[dict],  # top event analyses
-    "raw_select":  str,
+    "adj_micro":      float,       # confidence-weighted aggregate
+    "adj_mid":        float,
+    "adj_macro":      float,
+    "confidence":     float,
+    "key_chains":     List[dict],  # top-N windows for report narrative
+    "window_results": List[dict],  # all windows (for JSON archive)
   }
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
-from models.gemma_client import GemmaClient
+from models.gemma_client import GemmaClient, SIGNAL_TO_FLOAT
 
-_MAX_EVENTS = 5   # max events to deep-analyze
+# ── Tunable constants ─────────────────────────────────────────────────
+_MAX_ARTICLES  = 12   # max articles collected across stock + macro
+_WINDOW_SIZE   = 3    # articles per window
+_WINDOW_STRIDE = 2    # step between window starts
+_TOP_NARRATIVE = 2    # top windows included in key_chains for report
+
+# Per-window impact clips (before entering weighted average)
+_CLIP = {"micro": 0.20, "mid": 0.30, "macro": 0.40}
+
+# Relevance score by article source
+_STOCK_RELEVANCE = 1.0
+_MACRO_RELEVANCE = 0.70
+# ──────────────────────────────────────────────────────────────────────
 
 
 class EventChainAnalyzer:
@@ -58,188 +71,244 @@ class EventChainAnalyzer:
         self.industry   = industry
         self._today     = datetime.today().strftime("%Y-%m-%d")
 
+    # ------------------------------------------------------------------
+    # Public entry
+    # ------------------------------------------------------------------
+
     def analyze(self, news_data: Dict[str, Any]) -> Dict[str, Any]:
         stock_news = news_data.get("stock_news", [])
         macro_news = news_data.get("macro_news", {})
 
-        # Pass 1: select top events
-        selected, raw_select = self._select_top_events(stock_news, macro_news)
-        if not selected:
+        articles = self._collect_articles(stock_news, macro_news)
+        if not articles:
             return {
                 "adj_micro": 0.0, "adj_mid": 0.0, "adj_macro": 0.0,
-                "confidence": 0.3, "key_chains": [], "raw_select": raw_select,
+                "confidence": 0.3, "key_chains": [], "window_results": [],
             }
 
-        # Pass 2: deep causal chain per event
-        chains = []
-        for event_title in selected[:_MAX_EVENTS]:
-            chain = self._analyze_event(event_title)
-            chains.append(chain)
-            print(f"    [EventChain] '{event_title[:60]}...' → "
-                  f"micro={chain['micro_impact']:+.2f} "
-                  f"mid={chain['mid_impact']:+.2f} "
-                  f"macro={chain['macro_impact']:+.2f} "
-                  f"(conf={chain['confidence']:.2f})")
+        windows = self._slide_windows(articles)
 
-        # Aggregate: confidence-weighted mean per horizon
-        adj_micro, adj_mid, adj_macro, avg_conf = self._aggregate(chains)
+        window_results: List[Dict] = []
+        for idx, window in enumerate(windows):
+            wr = self._analyze_window(window, idx)
+            window_results.append(wr)
+            headlines_short = " | ".join(h[:40] for h in wr["headlines"])
+            print(f"    [EventChain] Window {idx+1}/{len(windows)}: "
+                  f"micro={wr['micro_val']:+.2f} "
+                  f"mid={wr['mid_val']:+.2f} "
+                  f"macro={wr['macro_val']:+.2f} "
+                  f"(conf={wr['confidence']:.2f})")
+
+        adj_micro, adj_mid, adj_macro, avg_conf = self._aggregate_windows(window_results)
+
+        # Top-N windows by impact magnitude → key_chains for report
+        top_n = sorted(
+            window_results,
+            key=lambda w: w["impact_mag"],
+            reverse=True,
+        )[:_TOP_NARRATIVE]
+
+        key_chains = [
+            {
+                "headline":     " | ".join(w["headlines"]),
+                "event_type":   w.get("event_type", "MACRO"),
+                "causal_chain": w["causal_chain"],
+                "micro_impact": w["micro_val"],
+                "mid_impact":   w["mid_val"],
+                "macro_impact": w["macro_val"],
+                "confidence":   w["confidence"],
+            }
+            for w in top_n
+        ]
 
         return {
-            "adj_micro":  adj_micro,
-            "adj_mid":    adj_mid,
-            "adj_macro":  adj_macro,
-            "confidence": avg_conf,
-            "key_chains": chains,
-            "raw_select": raw_select,
+            "adj_micro":      round(adj_micro,  4),
+            "adj_mid":        round(adj_mid,    4),
+            "adj_macro":      round(adj_macro,  4),
+            "confidence":     round(avg_conf,   3),
+            "key_chains":     key_chains,
+            "window_results": window_results,
         }
 
     # ------------------------------------------------------------------
-    # Pass 1: select top events
+    # Article collection
     # ------------------------------------------------------------------
 
-    def _select_top_events(
+    def _collect_articles(
         self,
         stock_news: List[Dict],
         macro_news: Dict[str, List[Dict]],
-    ) -> tuple[List[str], str]:
-        all_headlines = []
-        for item in stock_news[:10]:
-            all_headlines.append(f"[STOCK] {item['title']} ({item['date']})")
+    ) -> List[Dict]:
+        articles: List[Dict] = []
+
+        # Stock-specific news — highest relevance
+        for item in stock_news:
+            articles.append({
+                "title":     item.get("title", ""),
+                "date":      item.get("date", ""),
+                "relevance": _STOCK_RELEVANCE,
+                "source":    "STOCK",
+            })
+            if len(articles) >= _MAX_ARTICLES:
+                break
+
+        # Macro news — lower relevance, fill remaining slots
         for topic, items in macro_news.items():
-            for item in items[:2]:
-                all_headlines.append(f"[MACRO/{topic.upper()}] {item['title']} ({item['date']})")
+            for item in items:
+                if len(articles) >= _MAX_ARTICLES:
+                    break
+                articles.append({
+                    "title":     item.get("title", ""),
+                    "date":      item.get("date", ""),
+                    "relevance": _MACRO_RELEVANCE,
+                    "source":    f"MACRO/{topic.upper()}",
+                })
+            if len(articles) >= _MAX_ARTICLES:
+                break
 
-        if not all_headlines:
-            return [], ""
-
-        headlines_block = "\n".join(f"  {i+1}. {h}" for i, h in enumerate(all_headlines))
-
-        prompt = f"""Today is {self._today}.
-
-Company: {self.stock_name} ({self.ticker}) | Sector: {self.sector}
-
-From the news list below, select the {_MAX_EVENTS} events most likely to
-move {self.ticker} stock price. Consider both stock-specific and macro events.
-
-NEWS:
-{headlines_block}
-
-Respond with ONLY the headlines of the selected events, one per line, prefixed with SELECTED:
-SELECTED: <exact headline>
-SELECTED: <exact headline>
-...
-"""
-        raw = self.client._call_ollama(prompt)
-
-        selected = []
-        for line in raw.splitlines():
-            line = line.strip()
-            if line.upper().startswith("SELECTED:"):
-                title = line.split(":", 1)[1].strip()
-                # Strip the [STOCK] / [MACRO/...] prefix if echoed back
-                for prefix in ["[STOCK] ", "[MACRO/"]:
-                    if title.startswith(prefix):
-                        title = title.split("] ", 1)[-1]
-                if title:
-                    selected.append(title)
-
-        return selected, raw
+        return articles
 
     # ------------------------------------------------------------------
-    # Pass 2: deep causal chain for one event
+    # Sliding windows
     # ------------------------------------------------------------------
 
-    def _analyze_event(self, headline: str) -> Dict[str, Any]:
+    def _slide_windows(self, articles: List[Dict]) -> List[List[Dict]]:
+        windows: List[List[Dict]] = []
+        i = 0
+        while i < len(articles):
+            window = articles[i : i + _WINDOW_SIZE]
+            if window:
+                windows.append(window)
+            i += _WINDOW_STRIDE
+        return windows
+
+    # ------------------------------------------------------------------
+    # Single window analysis — one LLM call, categorical output only
+    # ------------------------------------------------------------------
+
+    def _analyze_window(self, window: List[Dict], window_idx: int) -> Dict[str, Any]:
+        headlines = [a["title"] for a in window]
+        avg_relevance = sum(a["relevance"] for a in window) / len(window)
+
+        headlines_block = "\n".join(
+            f"  {i+1}. [{a['source']}] {a['title']} ({a['date']})"
+            for i, a in enumerate(window)
+        )
+
         prompt = f"""Today is {self._today}.
 
 You are an expert in event-driven equity analysis.
 
-Event    : {headline}
 Company  : {self.stock_name} ({self.ticker})
 Sector   : {self.sector}
 Industry : {self.industry}
 
-Reason through the COMPLETE causal chain step by step:
-1. What exactly happened or is happening?
-2. What is the direct financial mechanism linking this event to {self.stock_name}?
-3. Quantify the financial impact: revenue/margin/EPS effect (use % estimates).
-4. How quickly does the market price this in? (days, weeks, months?)
-5. Is the impact temporary (shock) or structural (lasting change)?
-6. What is the net price impact for each time horizon?
+=== NEWS WINDOW (analyze as a group) ===
+{headlines_block}
 
-Respond in this EXACT format:
+Reason through the combined impact of these headlines step by step:
+1. What is the dominant theme or narrative across these headlines?
+2. What is the direct financial mechanism linking these events to {self.stock_name}?
+3. How quickly does the market price this in? (days, weeks, months?)
+4. Is the impact temporary (shock) or structural (lasting change)?
+5. What is the net directional signal for each time horizon?
+
+Classify the COMBINED impact on {self.ticker} using exactly these labels:
+  STRONG_BEARISH | BEARISH | NEUTRAL | BULLISH | STRONG_BULLISH
+
+Respond in this EXACT format (no extra text before or after):
 EVENT_TYPE: <EARNINGS | REGULATORY | MACRO | GEOPOLITICAL | SECTOR | SENTIMENT>
-MICRO_IMPACT: <float -1.0 to +1.0>    (1-week price effect)
-MID_IMPACT:   <float -1.0 to +1.0>    (1-month price effect)
-MACRO_IMPACT: <float -1.0 to +1.0>    (quarterly price effect)
+MICRO_SIGNAL: <STRONG_BEARISH | BEARISH | NEUTRAL | BULLISH | STRONG_BULLISH>
+MID_SIGNAL:   <STRONG_BEARISH | BEARISH | NEUTRAL | BULLISH | STRONG_BULLISH>
+MACRO_SIGNAL: <STRONG_BEARISH | BEARISH | NEUTRAL | BULLISH | STRONG_BULLISH>
 CONFIDENCE:   <float 0.0 to 1.0>
-CAUSAL_CHAIN: <concise causal path, e.g. "oil+30% → fuel cost+18% → margin-6% → EPS-14% → stock-9%">
+CAUSAL_CHAIN: <concise causal path summarizing the group impact>
 """
         raw = self.client._call_ollama_deep(prompt)
 
-        chain: Dict[str, Any] = {
-            "headline":     headline,
-            "event_type":   "MACRO",
-            "micro_impact": 0.0,
-            "mid_impact":   0.0,
-            "macro_impact": 0.0,
-            "confidence":   0.3,
+        # Parse categorical signals → floats, then clip
+        result: Dict[str, Any] = {
+            "window_idx":  window_idx,
+            "headlines":   headlines,
+            "event_type":  "MACRO",
+            "micro_val":   0.0,
+            "mid_val":     0.0,
+            "macro_val":   0.0,
+            "impact_mag":  0.0,
             "causal_chain": "",
-            "raw":          raw,
+            "confidence":  0.40,
+            "raw":         raw,
         }
 
         for line in raw.splitlines():
             line = line.strip()
             if line.startswith("EVENT_TYPE:"):
-                chain["event_type"] = line.split(":", 1)[1].strip().upper()
-            elif line.startswith("MICRO_IMPACT:"):
-                try:
-                    v = float(line.split(":", 1)[1].strip())
-                    chain["micro_impact"] = max(-1.0, min(1.0, v))
-                except ValueError:
-                    pass
-            elif line.startswith("MID_IMPACT:"):
-                try:
-                    v = float(line.split(":", 1)[1].strip())
-                    chain["mid_impact"] = max(-1.0, min(1.0, v))
-                except ValueError:
-                    pass
-            elif line.startswith("MACRO_IMPACT:"):
-                try:
-                    v = float(line.split(":", 1)[1].strip())
-                    chain["macro_impact"] = max(-1.0, min(1.0, v))
-                except ValueError:
-                    pass
+                result["event_type"] = line.split(":", 1)[1].strip().upper()
+            elif line.startswith("MICRO_SIGNAL:"):
+                label = line.split(":", 1)[1].strip().upper()
+                if label in SIGNAL_TO_FLOAT:
+                    v = SIGNAL_TO_FLOAT[label]
+                    result["micro_val"] = max(-_CLIP["micro"], min(_CLIP["micro"], v))
+            elif line.startswith("MID_SIGNAL:"):
+                label = line.split(":", 1)[1].strip().upper()
+                if label in SIGNAL_TO_FLOAT:
+                    v = SIGNAL_TO_FLOAT[label]
+                    result["mid_val"] = max(-_CLIP["mid"], min(_CLIP["mid"], v))
+            elif line.startswith("MACRO_SIGNAL:"):
+                label = line.split(":", 1)[1].strip().upper()
+                if label in SIGNAL_TO_FLOAT:
+                    v = SIGNAL_TO_FLOAT[label]
+                    result["macro_val"] = max(-_CLIP["macro"], min(_CLIP["macro"], v))
             elif line.startswith("CONFIDENCE:"):
                 try:
                     v = float(line.split(":", 1)[1].strip())
-                    chain["confidence"] = max(0.0, min(1.0, v))
+                    result["confidence"] = max(0.0, min(1.0, v))
                 except ValueError:
                     pass
             elif line.startswith("CAUSAL_CHAIN:"):
-                chain["causal_chain"] = line.split(":", 1)[1].strip()
+                result["causal_chain"] = line.split(":", 1)[1].strip()
 
-        return chain
+        # Modulate confidence by article relevance score
+        result["confidence"] = round(result["confidence"] * avg_relevance, 3)
+
+        result["impact_mag"] = max(
+            abs(result["micro_val"]),
+            abs(result["mid_val"]),
+            abs(result["macro_val"]),
+        )
+        return result
 
     # ------------------------------------------------------------------
-    # Aggregate chains → per-horizon signals
+    # Position-weighted aggregation across windows
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _aggregate(chains: List[Dict]) -> tuple[float, float, float, float]:
-        if not chains:
+    def _aggregate_windows(
+        window_results: List[Dict],
+    ) -> Tuple[float, float, float, float]:
+        if not window_results:
             return 0.0, 0.0, 0.0, 0.3
 
-        total_weight = sum(c["confidence"] for c in chains)
-        if total_weight == 0:
-            total_weight = len(chains)
+        # Earlier windows (lower idx = more relevant articles) get higher weight
+        def pos_weight(idx: int) -> float:
+            return 1.0 / (idx + 1)
 
-        def weighted_mean(key: str) -> float:
-            return sum(c[key] * c["confidence"] for c in chains) / total_weight
+        total_w = sum(
+            pos_weight(w["window_idx"]) * w["confidence"]
+            for w in window_results
+        )
+        if total_w == 0:
+            total_w = len(window_results)
 
-        adj_micro  = max(-1.0, min(1.0, weighted_mean("micro_impact")))
-        adj_mid    = max(-1.0, min(1.0, weighted_mean("mid_impact")))
-        adj_macro  = max(-1.0, min(1.0, weighted_mean("macro_impact")))
-        avg_conf   = sum(c["confidence"] for c in chains) / len(chains)
+        def wavg(key: str) -> float:
+            return sum(
+                pos_weight(w["window_idx"]) * w["confidence"] * w[key]
+                for w in window_results
+            ) / total_w
+
+        adj_micro  = max(-1.0, min(1.0, wavg("micro_val")))
+        adj_mid    = max(-1.0, min(1.0, wavg("mid_val")))
+        adj_macro  = max(-1.0, min(1.0, wavg("macro_val")))
+        avg_conf   = sum(w["confidence"] for w in window_results) / len(window_results)
 
         return adj_micro, adj_mid, adj_macro, avg_conf

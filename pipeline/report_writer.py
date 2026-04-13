@@ -188,26 +188,31 @@ Do not repeat raw numbers verbatim; synthesize them into insights.
         lines = [f"LLM ADJUSTMENT BREAKDOWN\n{_THIN}"]
         lines.append("  Stage weights: Fundamental=15% | Macro=25% | Event Chain=35% | Tail=25%\n")
 
+        cap_labels = {"micro": "±5%", "mid": "±10%", "macro": "±15%"}
         for horizon in ["micro", "mid", "macro"]:
             m = adj["meta"].get(horizon, {})
             label = {"micro": "Micro (1-week)", "mid": "Mid (1-month)", "macro": "Macro (Qtr)"}[horizon]
-            cap_note = "  ← CAPPED at ±15%" if m.get("capped") else ""
+            cap_note = f"  ← CAPPED {cap_labels[horizon]}" if m.get("capped") else ""
+            cons = m.get("consensus_ratio", 1.0)
             lines.append(
                 f"  {label:<18} raw={m.get('raw_adj',0)*100:+.1f}%  "
                 f"final={m.get('final_adj',0)*100:+.1f}%  "
-                f"conf={m.get('confidence',0):.2f}{cap_note}"
+                f"conf={m.get('confidence',0):.2f}  consensus={cons:.2f}{cap_note}"
             )
 
         lines += [
             "",
             f"  Stage contributions:",
-            f"    [1] Fundamental  health_adj={fund.get('health_adj',0):+.2f}  "
+            f"    [1] Fundamental  health_adj={fund.get('health_adj',0):+.2f} [formula]  "
+            f"llm_signal={fund.get('llm_signal',0):+.2f}  "
             f"conf={fund.get('confidence',0):.2f}  → {fund.get('growth_trajectory','N/A')}",
-            f"    [2] Macro Regime macro_adj={macro.get('macro_adj',0):+.2f}  "
+            f"    [2] Macro Regime vix_base={macro.get('vix_base',0):+.2f}  "
+            f"fine_tune={macro.get('llm_fine_tune',0):+.2f}  "
+            f"macro_adj={macro.get('macro_adj',0):+.2f}  "
             f"conf={macro.get('confidence',0):.2f}  → regime={macro.get('regime','N/A')}",
             f"    [3] Event Chain  micro={events.get('adj_micro',0):+.2f} "
             f"mid={events.get('adj_mid',0):+.2f} macro={events.get('adj_macro',0):+.2f}  "
-            f"conf={events.get('confidence',0):.2f}",
+            f"conf={events.get('confidence',0):.2f}  (sliding window)",
             f"    [4] Tail Risk    score={tail.get('tail_risk_score',0):.2f}  "
             f"→ {tail.get('tail_risk_level','N/A')}",
         ]

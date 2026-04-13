@@ -2,29 +2,37 @@
 analysis/forecast_adjuster.py
 Pure-math bounded adjustment of TimesFM forecasts.  No LLM calls here.
 
-Takes adjustment signals from the 4 research stages and applies them to
-Q10 / Q50 / Q90 with hard caps so LLM influence never dominates.
+Changes vs. previous version:
+  1. Per-horizon caps: micro ±5%, mid ±10%, macro ±15%
+     (tighter on short horizons where LLM noise is most dangerous)
+  2. Disagreement dampening: when Stage 1/2/3 signals conflict,
+     the total adjustment shrinks proportionally to consensus.
+  3. meta dict now includes consensus_ratio per horizon.
 
 Adjustment formula per horizon:
-  raw_adj  = Σ weight_i × stage_signal_i
-  conf_adj = raw_adj × mean(stage_confidences)
-  final    = clip(conf_adj, -MAX_ADJ, +MAX_ADJ)
+  raw_adj          = Σ weight_i × stage_signal_i
+  consensus_ratio  = |Σ sign(stage_i)| / N   (0=chaos, 1=all agree)
+  conf_adj         = raw_adj × mean(stage_confidences) × consensus_ratio
+  final            = clip(conf_adj, -MAX_ADJ[horizon], +MAX_ADJ[horizon])
 
   Q50_new  = Q50 × (1 + final)
   Q10_new  = Q10 × (1 + final − tail_score × TAIL_DOWNSIDE_EXTRA)
   Q90_new  = Q90 × (1 + final + tail_score × TAIL_UPSIDE_EXTRA)
-
-  Asymmetric bands: downside tail is opened more than upside,
-  reflecting that bad surprises tend to be larger than good ones.
 """
 
 from __future__ import annotations
 
+import math
 from statistics import mean
 from typing import Any, Dict
 
-# ── Tunable constants ─────────────────────────────────────────────────
-MAX_ADJ            = 0.15   # hard cap: LLM can shift forecast by at most ±15 %
+# ── Per-horizon hard caps ─────────────────────────────────────────────
+MAX_ADJ: Dict[str, float] = {
+    "micro": 0.05,   # ±5%  — short horizon: LLM noise most dangerous
+    "mid":   0.10,   # ±10%
+    "macro": 0.15,   # ±15% — quarterly: structural signals worth more weight
+}
+
 TAIL_DOWNSIDE_EXTRA = 0.10  # extra Q10 widening per unit of tail_risk_score
 TAIL_UPSIDE_EXTRA   = 0.05  # extra Q90 widening per unit of tail_risk_score
 
@@ -37,7 +45,6 @@ WEIGHTS = {
 }
 
 # How much each horizon amplifies the event-chain signal
-# (short-term news matters most micro, decays toward macro)
 HORIZON_EVENT_SCALE = {
     "micro": 1.20,
     "mid":   1.00,
@@ -46,9 +53,16 @@ HORIZON_EVENT_SCALE = {
 # ──────────────────────────────────────────────────────────────────────
 
 
+def _sign(x: float) -> int:
+    if x > 0: return 1
+    if x < 0: return -1
+    return 0
+
+
 class ForecastAdjuster:
     """
-    Applies bounded, confidence-weighted LLM adjustments to TimesFM forecasts.
+    Applies bounded, confidence-weighted, consensus-dampened LLM adjustments
+    to TimesFM forecasts.
     """
 
     def adjust(
@@ -69,7 +83,8 @@ class ForecastAdjuster:
         -------
         {
           "adjusted":    dict[horizon → {q10, q50, q90, dates, ...}],
-          "meta":        dict[horizon → {raw_adj, final_adj, confidence}],
+          "meta":        dict[horizon → {raw_adj, final_adj, confidence,
+                                          capped, consensus_ratio}],
           "tail_score":  float,
           "summary":     str,
         }
@@ -84,11 +99,25 @@ class ForecastAdjuster:
         event_conf = event_chain_result.get("confidence", 0.5)
         tail_conf  = tail_risk_result.get("confidence", 0.5)
 
+        avg_conf = mean([fund_conf, macro_conf, event_conf, tail_conf])
+
+        # ── Disagreement dampening (computed once, applied to all horizons) ──
+        # tail_signal always negative — exclude it from consensus check
+        stage_signals = [s for s in [fund_adj, macro_adj] if s != 0.0]
+        # We'll add the horizon-specific event_adj per loop below
+        # For the static two-stage check:
+        static_consensus = (
+            abs(sum(_sign(s) for s in stage_signals)) / len(stage_signals)
+            if stage_signals else 1.0
+        )
+
         adjusted: Dict[str, Dict] = {}
         meta: Dict[str, Dict]     = {}
 
         for horizon, fc in forecasts.items():
-            event_adj = event_chain_result.get(f"adj_{horizon}", 0.0)
+            cap = MAX_ADJ.get(horizon, 0.15)
+
+            event_adj        = event_chain_result.get(f"adj_{horizon}", 0.0)
             event_adj_scaled = event_adj * HORIZON_EVENT_SCALE.get(horizon, 1.0)
 
             # tail risk always nudges toward caution (negative contribution)
@@ -101,11 +130,17 @@ class ForecastAdjuster:
                 + WEIGHTS["tail_risk"]   * tail_signal
             )
 
-            avg_conf = mean([fund_conf, macro_conf, event_conf, tail_conf])
-            conf_adj = raw_adj * avg_conf
+            # Include event signal in consensus for this horizon
+            horizon_signals = [s for s in [fund_adj, macro_adj, event_adj] if s != 0.0]
+            if horizon_signals:
+                consensus_ratio = (
+                    abs(sum(_sign(s) for s in horizon_signals)) / len(horizon_signals)
+                )
+            else:
+                consensus_ratio = 1.0
 
-            # Hard cap
-            final_adj = max(-MAX_ADJ, min(MAX_ADJ, conf_adj))
+            conf_adj  = raw_adj * avg_conf * consensus_ratio
+            final_adj = max(-cap, min(cap, conf_adj))
 
             q50 = fc["q50"]
             q10 = fc["q10"]
@@ -116,26 +151,32 @@ class ForecastAdjuster:
             q90_new = [v * (1 + final_adj + tail_score * TAIL_UPSIDE_EXTRA)   for v in q90]
 
             adjusted[horizon] = {
-                **fc,                        # preserve dates, context_len, etc.
+                **fc,
                 "q50": q50_new,
                 "q10": q10_new,
                 "q90": q90_new,
-                "q50_original": q50,         # keep originals for report comparison
+                "q50_original": q50,
                 "q10_original": q10,
                 "q90_original": q90,
             }
             meta[horizon] = {
-                "raw_adj":   round(raw_adj,   4),
-                "final_adj": round(final_adj, 4),
-                "confidence": round(avg_conf,  3),
-                "capped":    abs(raw_adj * avg_conf) > MAX_ADJ,
+                "raw_adj":        round(raw_adj,        4),
+                "final_adj":      round(final_adj,      4),
+                "confidence":     round(avg_conf,        3),
+                "consensus_ratio": round(consensus_ratio, 3),
+                "capped":         abs(conf_adj) > cap,
+                "cap":            cap,
             }
 
         summary_parts = []
         for h, m in meta.items():
-            pct = m["final_adj"] * 100
-            cap_note = " [capped]" if m["capped"] else ""
-            summary_parts.append(f"{h}: {pct:+.1f}%{cap_note} (conf={m['confidence']:.2f})")
+            pct      = m["final_adj"] * 100
+            cap_pct  = m["cap"] * 100
+            cap_note = f" [capped ±{cap_pct:.0f}%]" if m["capped"] else ""
+            cons     = m["consensus_ratio"]
+            summary_parts.append(
+                f"{h}: {pct:+.1f}%{cap_note} (conf={m['confidence']:.2f} consensus={cons:.2f})"
+            )
 
         return {
             "adjusted":   adjusted,

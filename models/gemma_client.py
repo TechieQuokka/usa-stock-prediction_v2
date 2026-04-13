@@ -16,6 +16,26 @@ from typing import Any, Dict, List, Tuple
 
 import requests
 
+# ── 5-level categorical signal mapping ────────────────────────────────
+# All analysis stages output one of these labels; code maps to float.
+# LLM never outputs raw floats for adjustment signals.
+SIGNAL_LABELS = (
+    "STRONG_BEARISH",
+    "BEARISH",
+    "NEUTRAL",
+    "BULLISH",
+    "STRONG_BULLISH",
+)
+
+SIGNAL_TO_FLOAT: dict[str, float] = {
+    "STRONG_BEARISH": -0.30,
+    "BEARISH":        -0.15,
+    "NEUTRAL":         0.00,
+    "BULLISH":        +0.15,
+    "STRONG_BULLISH": +0.30,
+}
+# ──────────────────────────────────────────────────────────────────────
+
 # Fallback topics used when Gemma4 topic generation fails
 _DEFAULT_MACRO_TOPICS: List[Tuple[str, str]] = [
     ("oil_price",     "oil price crude WTI Brent"),
@@ -153,6 +173,22 @@ TOPIC: <snake_case_label> | QUERY: <3 to 5 Google News search keywords>
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
+
+    def _call_ollama_ensemble(self, prompt: str, n: int = 3) -> List[str]:
+        """
+        Calls _call_ollama_deep n times with the same prompt and returns
+        all raw response strings.  Callers average the parsed signals to
+        reduce Gemma4 non-determinism.
+        """
+        results = []
+        for i in range(n):
+            try:
+                raw = self._call_ollama_deep(prompt)
+                results.append(raw)
+            except RuntimeError as exc:
+                print(f"[GemmaClient] Ensemble call {i+1}/{n} failed: {exc}")
+                results.append("")
+        return results
 
     def _call_ollama_deep(self, prompt: str) -> str:
         """

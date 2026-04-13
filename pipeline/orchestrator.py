@@ -201,7 +201,8 @@ class Orchestrator:
         ).analyze(fundamentals)
         print(f"  Growth: {fundamental_result['growth_trajectory']}  "
               f"Risk: {fundamental_result['risk_level']}  "
-              f"health_adj={fundamental_result['health_adj']:+.2f}  "
+              f"health_adj={fundamental_result['health_adj']:+.2f} [formula]  "
+              f"llm_signal={fundamental_result.get('llm_signal', 0):+.2f}  "
               f"conf={fundamental_result['confidence']:.2f}")
 
         # ----------------------------------------------------------
@@ -217,6 +218,8 @@ class Orchestrator:
         ).analyze(vix_data, news_data.get("macro_news", {}), macro_topics)
         print(f"  Regime: {macro_result['regime']}  "
               f"Sensitivity: {macro_result['sector_sensitivity']}  "
+              f"vix_base={macro_result['vix_base']:+.2f}  "
+              f"fine_tune={macro_result['llm_fine_tune']:+.2f}  "
               f"macro_adj={macro_result['macro_adj']:+.2f}  "
               f"conf={macro_result['confidence']:.2f}")
 
@@ -255,7 +258,8 @@ class Orchestrator:
         # ----------------------------------------------------------
         # Step 11: Bounded forecast adjustment (pure math)
         # ----------------------------------------------------------
-        print("\n[Step 11/15] Applying bounded forecast adjustment (±15% cap)...")
+        print("\n[Step 11/15] Applying bounded forecast adjustment "
+              "(per-horizon caps: micro ±5%, mid ±10%, macro ±15%)...")
         adjustment_result = ForecastAdjuster().adjust(
             forecasts=forecasts_baseline,
             fundamental_result=fundamental_result,
@@ -346,14 +350,15 @@ class Orchestrator:
                     k: v for k, v in macro_result.items() if k != "raw"
                 },
                 "event_chains": {
-                    "adj_micro":   event_chain_result["adj_micro"],
-                    "adj_mid":     event_chain_result["adj_mid"],
-                    "adj_macro":   event_chain_result["adj_macro"],
-                    "confidence":  event_chain_result["confidence"],
+                    "adj_micro":      event_chain_result["adj_micro"],
+                    "adj_mid":        event_chain_result["adj_mid"],
+                    "adj_macro":      event_chain_result["adj_macro"],
+                    "confidence":     event_chain_result["confidence"],
                     "key_chains": [
                         {k: v for k, v in c.items() if k != "raw"}
                         for c in event_chain_result.get("key_chains", [])
                     ],
+                    "window_count": len(event_chain_result.get("window_results", [])),
                 },
                 "tail_risk": {
                     k: v for k, v in tail_risk_result.items() if k != "raw"
